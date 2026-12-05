@@ -245,3 +245,51 @@ test("a deep comment link reads one comment and verifies its parent", async (t) 
   row.html_url = web + "/pulls/28#issuecomment-999";
   await assert.rejects(f.comment(28, 99), /当前条目/);
 });
+
+test("locating a comment seeks a timeline page using creation time and ID, including ties", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const repo = "team/project",
+    f = new Forge({ ...conn, token: "dummy" }, repo);
+  const at = "2026-01-01T00:00:00Z",
+    cid = 2507,
+    pages = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/issues/comments/" + cid))
+      return Response.json({
+        id: cid,
+        issue_url: conn.url + "/api/v1/repos/" + repo + "/issues/8",
+        created_at: at,
+      });
+    assert(url.pathname.endsWith("/issues/8/timeline"));
+    assert.equal(url.searchParams.get("limit"), "20");
+    const page = Number(url.searchParams.get("page"));
+    pages.push(page);
+    return Response.json(
+      page > 130
+        ? []
+        : Array.from({ length: 20 }, (_, i) => ({
+            id: (page - 1) * 20 + i + 1,
+            type: "comment",
+            assets: [],
+            created_at: at,
+          })),
+    );
+  });
+  const pivot = await f.timelineAnchor(8, cid);
+  assert.equal(pivot.page, 126);
+  assert(pivot.rows.some((e) => e.commentId === cid));
+  assert(pages.length < 18);
+});
+
+test("timeline folds preserve individual entries and require consecutive matches", async () => {
+  const { groupActivity } = await import("../shared/timeline.ts");
+  const a = { type: "comment", author: "dev", body: "same", commentId: 1 },
+    b = { ...a, commentId: 2 },
+    c = { ...a, body: "other" },
+    d = { ...a, author: "another" };
+  assert.deepEqual(
+    groupActivity([a, b, c, a, d]).map((g) => g.length),
+    [2, 1, 1, 1],
+  );
+});

@@ -88,6 +88,11 @@ export const comment = defineRpc({
   input: base.extend({ n: id, cid: id }),
   output: event,
 });
+export const timelineAnchor = defineRpc({
+  name: "desk.timeline-anchor",
+  input: base.extend({ n: id, cid: id }),
+  output: z.object({ page, rows: event.array() }),
+});
 export const timeline = defineRpc({
   name: "desk.timeline",
   input: base.extend({ n: id, page }),

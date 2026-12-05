@@ -1,3 +1,4 @@
+import { timelinePageSize } from "../shared/timeline.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve, relative, isAbsolute, basename } from "node:path";
 import type { Connection } from "./config.ts";
@@ -237,17 +238,57 @@ export class Forge {
       ...("assets" in o ? { attachments: mapAttachments(o.assets ?? []) } : {}),
     };
   }
-  async timeline(n: number, page: number): Promise<Event[]> {
-    const rows = await this.req(
-      "/issues/" + n + "/timeline?page=" + page + "&limit=50",
+  private timelineRows(n: number, page: number): Promise<Obj[]> {
+    return this.req(
+      "/issues/" + n + "/timeline?page=" + page + "&limit=" + timelinePageSize,
     );
+  }
+  async timelineAnchor(n: number, cid: number) {
+    const comment = await this.comment(n, cid),
+      time = Date.parse(comment.at);
+    if (!Number.isFinite(time)) throw Error("无法定位评论时间。");
+    // Forgejo/Gitea paginate by creation time, then numeric ID for ties.
+    let low = 1,
+      high: number | undefined,
+      page = 1;
+    while (page <= 100000) {
+      const rows = await this.timelineRows(n, page);
+      if (rows.some((r) => r.type === "comment" && r.id === cid))
+        return { page, rows: await this.timelineEvents(n, page, rows) };
+      const last = rows.at(-1),
+        lastTime = Date.parse(last?.created_at);
+      if (last && (lastTime < time || (lastTime === time && last.id < cid)))
+        low = page + 1;
+      else high = page - 1;
+      if (high !== undefined && low > high) break;
+      if (low > 100000) break;
+      page =
+        high === undefined
+          ? Math.min(100000, page * 2)
+          : Math.floor((low + high) / 2);
+    }
+    throw Error("未在当前时间线中找到该评论。");
+  }
+  async timeline(n: number, page: number): Promise<Event[]> {
+    return this.timelineEvents(n, page, await this.timelineRows(n, page));
+  }
+  private async timelineEvents(
+    n: number,
+    page: number,
+    rows: Obj[],
+  ): Promise<Event[]> {
     // Timeline events omit attachments. Read metadata in bulk for the common
     // case; mixed event/comment pagination can leave individual rows unmatched.
     const attachments = new Map<number, ReturnType<typeof mapAttachments>>();
     if (rows.some((o: Obj) => o.type === "comment" && !("assets" in o))) {
       try {
         const comments = await this.req(
-          "/issues/" + n + "/comments?page=" + page + "&limit=50",
+          "/issues/" +
+            n +
+            "/comments?page=" +
+            page +
+            "&limit=" +
+            timelinePageSize,
         );
         for (const comment of comments)
           if ("assets" in comment)

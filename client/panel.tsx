@@ -1,3 +1,4 @@
+import { timelinePageSize } from "../shared/timeline";
 import {
   ThreadNavigation,
   type ThreadNavigationHandle,
@@ -14,7 +15,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { Icon, ScrollView, useToast, Modal } from "@getpaseo/plugin/client/ui";
 import {
   useRpc,
@@ -386,7 +387,12 @@ function Desk({
         samePage &&
         !commentAnchor?.focused &&
         qc
-          .getQueryData<{ pages: api.Event[][] }>([...key, "timeline", n])
+          .getQueryData<{ pages: api.Event[][] }>([
+            ...key,
+            "timeline",
+            n,
+            timelinePageSize,
+          ])
           ?.pages.some((page) =>
             page.some((event) => event.commentId === commentId),
           );
@@ -437,6 +443,53 @@ function Desk({
   const detailScroll = replyViewport.scroll;
   const readingNavigation = useRef<ThreadNavigationHandle>(null);
   const timelineNav = useRef<TimelineNavigation>(null);
+  const touchY = useRef<number | null>(null);
+  const lastInput = useRef({ direction: 0, at: 0 });
+  function intent(delta: number) {
+    if (Math.abs(delta) < 2) return;
+    const direction = Math.sign(delta);
+    lastInput.current = { direction, at: Date.now() };
+    timelineNav.current?.viewport(
+      offset.current,
+      detailHeight.current,
+      direction,
+    );
+  }
+  useEffect(() => {
+    lastInput.current = { direction: 0, at: 0 };
+    if (Platform.OS !== "web") return;
+    const node = detailScroll.current?.getScrollableNode?.();
+    if (!node?.addEventListener) return;
+    const wheel = (event: { deltaY: number }) => intent(event.deltaY);
+    const keys = (event: { key: string; target: { tagName?: string } }) => {
+      if (["INPUT", "TEXTAREA"].includes(event.target.tagName ?? "")) return;
+      if (["ArrowDown", "PageDown", " "].includes(event.key)) intent(10);
+      if (["ArrowUp", "PageUp"].includes(event.key)) intent(-10);
+    };
+    type WebTouch = { touches: ArrayLike<{ clientY: number }> };
+    let previousY: number | undefined;
+    const touchStart = (event: WebTouch) => {
+      previousY = event.touches[0]?.clientY;
+    };
+    const touchMove = (event: WebTouch) => {
+      const y = event.touches[0]?.clientY;
+      if (previousY !== undefined && y !== undefined) intent(previousY - y);
+      previousY = y;
+    };
+    node.addEventListener("touchstart", touchStart, { passive: true });
+    node.addEventListener("touchmove", touchMove, { passive: true });
+    const old = node.style.overflowAnchor;
+    node.style.overflowAnchor = "none";
+    node.addEventListener("wheel", wheel, { passive: true });
+    node.addEventListener("keydown", keys);
+    return () => {
+      node.style.overflowAnchor = old;
+      node.removeEventListener("touchstart", touchStart);
+      node.removeEventListener("touchmove", touchMove);
+      node.removeEventListener("wheel", wheel);
+      node.removeEventListener("keydown", keys);
+    };
+  }, [selected?.n, selected?.kind, view, focusedComment]);
   const [jumping, setJumping] = useState(false);
   const jumpToken = useRef(0);
   useEffect(() => {
@@ -489,7 +542,7 @@ function Desk({
       const warm =
         qc.getQueryData([...key, "detail", prev.n]) &&
         (prev.view !== "discussion" ||
-          qc.getQueryData([...key, "timeline", prev.n]));
+          qc.getQueryData([...key, "timeline", prev.n, timelinePageSize]));
       restore.current = warm ? prev.offset : null;
       return;
     }
@@ -894,8 +947,27 @@ function Desk({
               {wide && navigation}
               <ScrollView
                 ref={detailScroll}
+                onTouchStart={(e) => {
+                  if (Platform.OS !== "web")
+                    touchY.current = e.nativeEvent.pageY;
+                }}
+                onTouchMove={(e) => {
+                  if (Platform.OS === "web") return;
+                  const y = e.nativeEvent.pageY;
+                  if (touchY.current !== null) intent(touchY.current - y);
+                  touchY.current = y;
+                }}
+                onTouchEnd={() => {
+                  touchY.current = null;
+                }}
                 onScroll={(e) => {
                   offset.current = Math.max(0, e.nativeEvent.contentOffset.y);
+                  const input = lastInput.current;
+                  timelineNav.current?.viewport(
+                    offset.current,
+                    detailHeight.current,
+                    Date.now() - input.at < 250 ? input.direction : 0,
+                  );
                   if (!wide) readingNavigation.current?.onScroll();
                 }}
                 onScrollBeginDrag={() => {
@@ -920,6 +992,10 @@ function Desk({
                 scrollEventThrottle={80}
                 onLayout={(e) => {
                   detailHeight.current = e.nativeEvent.layout.height;
+                  timelineNav.current?.viewport(
+                    offset.current,
+                    detailHeight.current,
+                  );
                   replyViewport.reveal();
                 }}
                 key={selected.kind + selected.n + view}
@@ -1057,6 +1133,18 @@ function Desk({
                           showTimeline={(id) =>
                             setCommentAnchor(id ? { id, focused: false } : null)
                           }
+                          viewportInfo={() => ({
+                            y: offset.current,
+                            height: detailHeight.current,
+                          })}
+                          adjustScroll={(delta) => {
+                            const y = Math.max(0, offset.current + delta);
+                            offset.current = y;
+                            detailScroll.current?.scrollTo({
+                              y,
+                              animated: false,
+                            });
+                          }}
                           anchor={commentAnchor}
                           scrollToComment={(y) =>
                             detailScroll.current?.scrollTo({
