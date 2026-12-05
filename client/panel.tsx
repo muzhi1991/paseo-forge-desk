@@ -441,6 +441,7 @@ function Desk({
       toast.error(String(e));
       if (command.op === "review" && uncertainWrite(e))
         setUnknownReview(selected!.n);
+      return String(e);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -1208,9 +1209,12 @@ function Desk({
                                 item={item}
                                 target={target}
                                 methods={who.data.methods ?? []}
+                                refresh={() =>
+                                  void qc.invalidateQueries({ queryKey: key })
+                                }
                                 write={!!writable}
                                 busy={busy || detail.isRefetching}
-                                submit={(cmd, done) => void change(cmd, done)}
+                                submit={change}
                               />
                             ) : null
                           }

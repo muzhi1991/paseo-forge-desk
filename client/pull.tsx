@@ -5,7 +5,15 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
 import { ForgeLinks } from "./markdown";
-import { Action, Row, Txt, cacheKey, readCache, useColors } from "./ui";
+import {
+  Action,
+  Row,
+  Txt,
+  cacheKey,
+  readCache,
+  useLink,
+  useColors,
+} from "./ui";
 import { ActionMenu } from "./menu";
 
 function CommitRow({ row }: { row: api.Commit }) {
@@ -234,6 +242,7 @@ export function MergeBox({
   item,
   target,
   methods,
+  refresh,
   write,
   busy,
   submit,
@@ -241,14 +250,33 @@ export function MergeBox({
   item: api.Item;
   target: api.Target;
   methods: api.MergeStyle[];
+  refresh: () => void;
   write: boolean;
   busy: boolean;
-  submit: (cmd: api.Command, done: () => void) => void;
+  submit: (cmd: api.Command, done: () => void) => Promise<string | undefined>;
 }) {
   const c = useColors(),
     [choice, choose] = useState<api.MergeStyle>(),
     [confirm, setConfirm] = useState(false),
     [sent, setSent] = useState(false);
+  const [mergeConflict, setMergeConflict] = useState(false);
+  const [deleteSource, setDeleteSource] = useState(false),
+    [guide, setGuide] = useState(false);
+  const openWeb = useLink(item.url),
+    readCleanup = useRpc(api.branchCleanup);
+  const cleanup = useQuery({
+    ...readCache,
+    queryKey: [...cacheKey(target), "branch-cleanup", item.n, item.head],
+    enabled: confirm && !!item.sourceBranch,
+    queryFn: () => readCleanup({ ...target, n: item.n, head: item.head }),
+    retry: false,
+  });
+  const canDelete = !!cleanup.data && !cleanup.data.reason && !cleanup.error;
+  const blocked =
+    item.state === "open" &&
+    !item.draft &&
+    (item.mergeable !== true || mergeConflict) &&
+    !sent;
   const method = choice && methods.includes(choice) ? choice : methods[0];
   const reason =
     item.state === "merged" || sent
@@ -258,7 +286,9 @@ export function MergeBox({
         : item.draft
           ? "草稿 PR，等待标记为就绪"
           : item.mergeable !== true
-            ? "当前无法自动合并，请检查冲突或刷新状态"
+            ? item.mergeable === false
+              ? "分支暂时无法自动合并"
+              : "合并状态尚未确定"
             : !write
               ? "当前账号没有合并权限"
               : !method
@@ -277,7 +307,43 @@ export function MergeBox({
       {item.state === "open" && !!item.head && (
         <Checks item={item} target={target} />
       )}
-      <Txt bold>{reason || "此 PR 可以自动合并"}</Txt>
+      <Txt bold>
+        {reason ||
+          (mergeConflict ? "上次尝试的合并方式存在冲突" : "此 PR 可以自动合并")}
+      </Txt>
+      {blocked && (
+        <View style={{ gap: 4 }}>
+          <Row>
+            <Action
+              label="刷新合并状态"
+              disabled={busy}
+              onPress={() => {
+                setMergeConflict(false);
+                refresh();
+              }}
+            />
+            <Action
+              label="打开 PR 原页"
+              icon="ExternalLink"
+              onPress={() => void openWeb(item.url)}
+            />
+            {(item.mergeable === false || mergeConflict) && (
+              <Action
+                label="冲突处理说明"
+                icon={guide ? "ChevronUp" : "ChevronDown"}
+                onPress={() => setGuide(!guide)}
+              />
+            )}
+          </Row>
+          {guide && (
+            <Txt muted>
+              若原页提示冲突，在本地切换到源分支 {item.sourceBranch}
+              ，合入目标分支 {item.baseBranch}{" "}
+              的最新提交。逐文件解决冲突、提交并推回源分支，然后刷新这里。
+            </Txt>
+          )}
+        </View>
+      )}
       {!reason &&
         method &&
         (confirm ? (
@@ -285,6 +351,58 @@ export function MergeBox({
             <Txt>
               {styles[method]} · {item.branch} · {item.head.slice(0, 10)}
             </Txt>
+            {item.sourceBranch && (
+              <View style={{ gap: 2 }}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  aria-checked={canDelete && deleteSource}
+                  accessibilityLabel={
+                    "合并后删除源分支 " +
+                    item.sourceRepo +
+                    " / " +
+                    item.sourceBranch
+                  }
+                  accessibilityState={{
+                    checked: canDelete && deleteSource,
+                    disabled: !canDelete || busy,
+                  }}
+                  disabled={!canDelete || busy}
+                  onPress={() => setDeleteSource(!deleteSource)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    minHeight: 40,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: canDelete ? c.foreground : c.foregroundMuted,
+                    }}
+                  >
+                    {canDelete && deleteSource ? "☑" : "☐"}
+                  </Text>
+                  <Text
+                    style={{
+                      flexShrink: 1,
+                      color: canDelete ? c.foreground : c.foregroundMuted,
+                    }}
+                  >
+                    合并后删除源分支 {item.sourceRepo} / {item.sourceBranch}
+                  </Text>
+                </Pressable>
+                {cleanup.isLoading ? (
+                  <Txt muted>正在检查源分支…</Txt>
+                ) : cleanup.error ? (
+                  <Action
+                    label="无法核对删除权限，重试"
+                    onPress={() => void cleanup.refetch()}
+                  />
+                ) : cleanup.data?.reason ? (
+                  <Txt muted>{cleanup.data.reason}</Txt>
+                ) : null}
+              </View>
+            )}
             <Row>
               <Action
                 label="取消"
@@ -297,8 +415,18 @@ export function MergeBox({
                 disabled={busy}
                 onPress={() => {
                   setConfirm(false);
-                  submit({ op: "merge", method, head: item.head }, () =>
-                    setSent(true),
+                  void submit(
+                    {
+                      op: "merge",
+                      method,
+                      head: item.head,
+                      ...(canDelete && deleteSource
+                        ? { deleteSource: true }
+                        : {}),
+                    },
+                    () => setSent(true),
+                  ).then((error) =>
+                    setMergeConflict(!!error?.includes("存在内容冲突")),
                   );
                 }}
               />
@@ -311,7 +439,10 @@ export function MergeBox({
               label={styles[method]}
               icon="GitMerge"
               disabled={busy}
-              onPress={() => setConfirm(true)}
+              onPress={() => {
+                setDeleteSource(false);
+                setConfirm(true);
+              }}
             />
             {methods.length > 1 && (
               <ActionMenu

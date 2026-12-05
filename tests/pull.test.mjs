@@ -84,3 +84,82 @@ test("PR commits links open the internal tab, issue paths and file anchors keep 
     null,
   );
 });
+
+test("branch cleanup checks the fork source, refuses protected/default heads, and reports a partial merge", async (t) => {
+  let protectedBranch = true,
+    defaultBranch = "main",
+    merged = false,
+    failCleanup = false;
+  const posts = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/merge")) {
+      posts.push(JSON.parse(init.body));
+      if (failCleanup) {
+        merged = true;
+        return new Response("", { status: 403 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (path.includes("/branches/")) {
+      assert.equal(path, "/api/v1/repos/fork/project/branches/feat/change");
+      return Response.json({
+        protected: protectedBranch,
+        commit: { id: ids[0] },
+      });
+    }
+    return Response.json({
+      number: 7,
+      state: "open",
+      merged,
+      mergeable: true,
+      head: {
+        ref: "feat/change",
+        sha: ids[0],
+        repo: {
+          full_name: "fork/project",
+          default_branch: defaultBranch,
+          permissions: { push: true },
+        },
+      },
+      base: { ref: "main" },
+    });
+  });
+  const cmd = {
+    op: "merge",
+    method: "merge",
+    head: ids[0],
+    deleteSource: true,
+  };
+  assert.match((await forge.branchCleanup(7, ids[0])).reason, /受保护/);
+  await assert.rejects(forge.change(7, "pull", cmd), /受保护/);
+  protectedBranch = false;
+  defaultBranch = "feat/change";
+  await assert.rejects(forge.change(7, "pull", cmd), /默认分支/);
+  assert.equal(posts.length, 0);
+  defaultBranch = "main";
+  await forge.change(7, "pull", cmd);
+  assert.deepEqual(posts, [
+    { Do: "merge", head_commit_id: ids[0], delete_branch_after_merge: true },
+  ]);
+  failCleanup = true;
+  await assert.rejects(forge.change(7, "pull", cmd), /PR 已合并/);
+});
+
+test("a merge conflict is distinguished from a stale head", async (t) => {
+  let response = { StdOut: "CONFLICT (content): Merge conflict", StdErr: "" };
+  t.mock.method(globalThis, "fetch", async (_, init) =>
+    init.method === "POST"
+      ? Response.json(response, { status: 409 })
+      : Response.json({
+          number: 3,
+          state: "open",
+          mergeable: true,
+          head: { sha: ids[0] },
+        }),
+  );
+  const cmd = { op: "merge", method: "merge", head: ids[0] };
+  await assert.rejects(forge.change(3, "pull", cmd), /存在内容冲突/);
+  response = { message: "head out of date" };
+  await assert.rejects(forge.change(3, "pull", cmd), /已有新提交/);
+});

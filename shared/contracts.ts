@@ -38,6 +38,9 @@ export const item = z.object({
   branch: text,
   draft: z.boolean().optional(),
   mergeable: z.boolean().optional(),
+  sourceBranch: text.optional(),
+  sourceRepo: text.optional(),
+  baseBranch: text.optional(),
 });
 export type Item = z.infer<typeof item>;
 const attachmentList = z.array(z.object({ id, name: text, url: text }));
@@ -138,6 +141,11 @@ export const milestones = defineRpc({
   input: base.extend({ page }),
   output: milestone.array(),
 });
+export const branchCleanup = defineRpc({
+  name: "desk.pr-branch-cleanup",
+  input: base.extend({ n: id, head: sha }),
+  output: z.object({ reason: text }),
+});
 export const commits = defineRpc({
   name: "desk.pr-commits",
   input: base.extend({ n: id, page }),
@@ -201,7 +209,12 @@ export const note = z.object({
 export type Note = z.infer<typeof note>;
 export const command = z.discriminatedUnion("op", [
   z.object({ op: z.literal("comment"), body }),
-  z.object({ op: z.literal("merge"), head: sha, method: mergeStyle }),
+  z.object({
+    op: z.literal("merge"),
+    head: sha,
+    method: mergeStyle,
+    deleteSource: z.boolean().optional(),
+  }),
   z.object({ op: z.literal("edit"), cid: id, body, updated: text }),
   z.object({
     op: z.literal("link-assets"),

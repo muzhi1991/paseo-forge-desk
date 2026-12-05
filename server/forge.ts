@@ -89,6 +89,9 @@ export function mapItem(o: Obj, kind: Item["kind"]): Item {
     ...(kind === "pull"
       ? {
           draft: o.draft === true,
+          sourceBranch: str(o.head?.ref),
+          sourceRepo: str(o.head?.repo?.full_name),
+          baseBranch: str(o.base?.ref),
           mergeable: typeof o.mergeable === "boolean" ? o.mergeable : undefined,
         }
       : {}),
@@ -193,6 +196,15 @@ export class Forge {
       body: data === undefined ? undefined : form ? data : JSON.stringify(data),
     });
     if (!res.ok) {
+      if (res.status === 409 && method === "POST" && path.endsWith("/merge")) {
+        const report = await res.json().catch(() => null);
+        if (
+          /\bCONFLICT\b/i.test(str(report?.StdOut) + " " + str(report?.StdErr))
+        )
+          throw Error("此次合并存在内容冲突。请在源分支解决冲突后刷新 PR。");
+        if (/head out of date/i.test(str(report?.message)))
+          throw Error("源分支已有新提交，请刷新并重新核对。");
+      }
       const reason: Record<number, string> = {
         401: "令牌失效，请更新 daemon 的连接凭据。",
         403: "当前账号或令牌无权执行此操作。",
@@ -471,6 +483,35 @@ export class Forge {
       }),
     );
   }
+  private async cleanupReason(pr: Obj, head: string): Promise<string> {
+    const repo = pr.head?.repo,
+      branch = str(pr.head?.ref),
+      name = str(repo?.full_name);
+    if (pr.head?.sha !== head || pr.state !== "open" || pr.merged)
+      return "PR 已更新，请刷新。";
+    if (!branch || !/^[^/]+\/[^/]+$/.test(name) || !repo.default_branch)
+      return "无法确认源分支信息。";
+    if (branch === repo.default_branch) return "默认分支不能删除。";
+    if (branch === pr.base?.ref && repo.id && repo.id === pr.base?.repo_id)
+      return "源分支同时是目标分支。";
+    if (repo.archived || repo.permissions?.push === false)
+      return "当前账号不能删除此源分支。";
+    const info = await this.call(
+      "/repos/" +
+        name.split("/").map(encodeURIComponent).join("/") +
+        "/branches/" +
+        branch.split("/").map(encodeURIComponent).join("/"),
+    );
+    if (info.protected === true) return "受保护的分支不能删除。";
+    if (info.protected !== false || info.commit?.id !== head)
+      return "无法确认源分支状态，请刷新。";
+    return "";
+  }
+  async branchCleanup(n: number, head: string) {
+    return {
+      reason: await this.cleanupReason(await this.req("/pulls/" + n), head),
+    };
+  }
   async commits(n: number, page: number): Promise<Commit[]> {
     return (
       await this.req("/pulls/" + n + "/commits?limit=30&page=" + page)
@@ -622,7 +663,8 @@ export class Forge {
     switch (cmd.op) {
       case "merge": {
         if (kind !== "pull") throw Error("仅支持合并 PR。");
-        const pull = await this.item(n, "pull");
+        const raw = await this.req(pr);
+        const pull = mapItem(raw, "pull");
         if (
           pull.head !== cmd.head ||
           pull.state !== "open" ||
@@ -630,10 +672,27 @@ export class Forge {
           pull.mergeable !== true
         )
           throw Error("PR 状态已变化或暂不可合并，请刷新。");
-        await this.req(pr + "/merge", "POST", {
-          Do: cmd.method,
-          head_commit_id: cmd.head,
-        });
+        if (cmd.deleteSource) {
+          const reason = await this.cleanupReason(raw, cmd.head);
+          if (reason) throw Error(reason);
+        }
+        try {
+          await this.req(pr + "/merge", "POST", {
+            Do: cmd.method,
+            head_commit_id: cmd.head,
+            ...(cmd.deleteSource ? { delete_branch_after_merge: true } : {}),
+          });
+        } catch (error) {
+          // Forgejo merges first. Branch removal can fail after the merge commits.
+          if (cmd.deleteSource) {
+            const current = await this.item(n, "pull").catch(() => undefined);
+            if (current?.state === "merged")
+              throw Error("PR 已合并。源分支删除结果待核对，请在源仓库查看。");
+            if (!current)
+              throw Error("未能核对合并和源分支状态，请刷新 PR 后再操作。");
+          }
+          throw error;
+        }
         break;
       }
       case "create": {

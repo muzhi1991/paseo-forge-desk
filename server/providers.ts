@@ -13,6 +13,7 @@ export type Repository = Pick<
   | "commits"
   | "pushed"
   | "checks"
+  | "branchCleanup"
   | "files"
   | "reviewNotes"
   | "assets"
