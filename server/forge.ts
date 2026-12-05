@@ -2,7 +2,14 @@ import { timelinePageSize } from "../shared/timeline.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve, relative, isAbsolute, basename } from "node:path";
 import type { Connection } from "./config.ts";
-import type { Command, Event, Item, Milestone } from "../shared/contracts.ts";
+import type {
+  Command,
+  Event,
+  Item,
+  Milestone,
+  MergeStyle,
+  Commit,
+} from "../shared/contracts.ts";
 type Obj = Record<string, any>;
 const num = (v: unknown) => Number(v) || 0;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -47,6 +54,29 @@ function commitReference(row: Obj, repoUrl: string) {
     return fallback;
   }
 }
+function pushInfo(body: unknown) {
+  try {
+    const push = JSON.parse(str(body));
+    if (!Array.isArray(push?.commit_ids)) return undefined;
+    return {
+      ids: push.commit_ids.filter(
+        (v: unknown): v is string =>
+          typeof v === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(v),
+      ),
+      force: push.is_force_push === true,
+    };
+  } catch {
+    return undefined;
+  }
+}
+function mapCommit(row: Obj): Commit {
+  return {
+    sha: str(row.sha),
+    subject: str(row.commit?.message).split(/\r?\n/)[0],
+    author: login(row.author) || str(row.commit?.author?.name),
+    url: str(row.html_url),
+  };
+}
 function mapAttachments(rows: Obj[]) {
   return rows.map((o) => ({
     id: o.id,
@@ -56,6 +86,12 @@ function mapAttachments(rows: Obj[]) {
 }
 export function mapItem(o: Obj, kind: Item["kind"]): Item {
   return {
+    ...(kind === "pull"
+      ? {
+          draft: o.draft === true,
+          mergeable: typeof o.mergeable === "boolean" ? o.mergeable : undefined,
+        }
+      : {}),
     n: o.number,
     kind,
     title: o.title,
@@ -161,6 +197,7 @@ export class Forge {
         401: "令牌失效，请更新 daemon 的连接凭据。",
         403: "当前账号或令牌无权执行此操作。",
         404: "资源不存在或当前账号不可见。",
+        405: "仓库规则或当前 PR 状态不允许此操作。",
         409: "远端状态冲突，请刷新。",
         422: "请检查提交的字段及当前条目状态。",
         429: "请求已限流，请稍后重试。",
@@ -202,7 +239,23 @@ export class Forge {
   }
   async identity() {
     const [user, repo] = await Promise.all([this.call("/user"), this.req("")]);
+    const flags: Record<MergeStyle, boolean> = {
+      merge: repo.allow_merge_commits,
+      rebase: repo.allow_rebase,
+      "rebase-merge": repo.allow_rebase_explicit,
+      squash: repo.allow_squash_merge,
+      "fast-forward-only": repo.allow_fast_forward_only_merge,
+    };
+    const methods = (Object.keys(flags) as MergeStyle[]).filter(
+      (m) => flags[m],
+    );
+    methods.sort(
+      (a, b) =>
+        Number(b === repo.default_merge_style) -
+        Number(a === repo.default_merge_style),
+    );
     return {
+      methods,
       login: login(user),
       write: !!(repo.permissions?.push || repo.permissions?.admin),
       archived: !!repo.archived,
@@ -358,7 +411,9 @@ export class Forge {
       type: str(o.type),
       author: login(o.user),
       at: str(o.created_at),
-      body: str(o.body),
+      body: o.type === "pull_push" ? "" : str(o.body),
+      ...(o.type === "change_title" ? { oldTitle: str(o.old_title) } : {}),
+      ...(o.type === "pull_push" ? { push: pushInfo(o.body) } : {}),
       url: str(o.html_url),
       target:
         str(o.ref_issue?.title) ||
@@ -415,6 +470,48 @@ export class Forge {
         closed: num(o.closed_issues),
       }),
     );
+  }
+  async commits(n: number, page: number): Promise<Commit[]> {
+    return (
+      await this.req("/pulls/" + n + "/commits?limit=30&page=" + page)
+    ).map(mapCommit);
+  }
+  async pushed(ids: string[]): Promise<Commit[]> {
+    return Promise.all(
+      ids.map(async (sha) => {
+        try {
+          return mapCommit(
+            await this.req("/git/commits/" + sha + "?stat=false&files=false"),
+          );
+        } catch (error) {
+          if (!String(error).includes("HTTP 404")) throw error;
+          return {
+            sha,
+            subject: "",
+            author: "",
+            url:
+              this.c.url.replace(/\/$/, "") +
+              this.root.slice(6) +
+              "/commit/" +
+              sha,
+          };
+        }
+      }),
+    );
+  }
+  async checks(head: string, page: number) {
+    const status = await this.req(
+      "/commits/" + head + "/status?limit=30&page=" + page,
+    );
+    return {
+      state: str(status.state),
+      rows: (status.statuses ?? []).map((s: Obj) => ({
+        name: str(s.context),
+        state: str(s.status ?? s.state),
+        detail: str(s.description),
+        url: str(s.target_url),
+      })),
+    };
   }
   async files(n: number, page: number) {
     return (await this.req("/pulls/" + n + "/files?limit=30&page=" + page)).map(
@@ -523,6 +620,22 @@ export class Forge {
         throw Error("评论已变更，请刷新后重新编辑。");
     }
     switch (cmd.op) {
+      case "merge": {
+        if (kind !== "pull") throw Error("仅支持合并 PR。");
+        const pull = await this.item(n, "pull");
+        if (
+          pull.head !== cmd.head ||
+          pull.state !== "open" ||
+          pull.draft ||
+          pull.mergeable !== true
+        )
+          throw Error("PR 状态已变化或暂不可合并，请刷新。");
+        await this.req(pr + "/merge", "POST", {
+          Do: cmd.method,
+          head_commit_id: cmd.head,
+        });
+        break;
+      }
       case "create": {
         const row = await this.req("/issues", "POST", {
           title: cmd.title,

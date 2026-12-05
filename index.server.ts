@@ -51,6 +51,15 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.reviewNotes, async (i, ctx) =>
     (await repository(i, ctx)).reviewNotes(i.n, i.reviewId, i.page),
   );
+  server.handle(api.commits, async (i, ctx) =>
+    (await repository(i, ctx)).commits(i.n, i.page),
+  );
+  server.handle(api.pushed, async (i, ctx) =>
+    (await repository(i, ctx)).pushed(i.ids),
+  );
+  server.handle(api.checks, async (i, ctx) =>
+    (await repository(i, ctx)).checks(i.head, i.page),
+  );
   server.handle(api.files, async (i, ctx) =>
     (await repository(i, ctx)).files(i.n, i.page),
   );

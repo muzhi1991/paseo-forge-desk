@@ -1,0 +1,334 @@
+import React, { useContext, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useQuery } from "@tanstack/react-query";
+import * as api from "../shared/contracts";
+import { ForgeLinks } from "./markdown";
+import { Action, Row, Txt, cacheKey, readCache, useColors } from "./ui";
+import { ActionMenu } from "./menu";
+
+function CommitRow({ row }: { row: api.Commit }) {
+  const c = useColors(),
+    { follow } = useContext(ForgeLinks);
+  return (
+    <Pressable
+      accessibilityRole="link"
+      disabled={!row.url}
+      onPress={() => follow(row.url)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 38,
+        paddingVertical: 4,
+        borderBottomWidth: 1,
+        borderColor: c.border,
+      }}
+    >
+      <Icon name="GitCommit" size={15} color={c.foregroundMuted} />
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={2} style={{ color: c.foreground, fontSize: 14 }}>
+          {row.subject || "提交详情不可用"}
+        </Text>
+        {!!row.author && (
+          <Txt muted size={11}>
+            {row.author}
+          </Txt>
+        )}
+      </View>
+      <Text
+        style={{ color: c.accent, fontSize: 12, fontVariant: ["tabular-nums"] }}
+      >
+        {row.sha.slice(0, 10)}
+      </Text>
+    </Pressable>
+  );
+}
+export function CommitPage({
+  item,
+  target,
+}: {
+  item: api.Item;
+  target: api.Target;
+}) {
+  const [page, setPage] = useState(1),
+    read = useRpc(api.commits);
+  const q = useQuery({
+    ...readCache,
+    queryKey: [...cacheKey(target), "pr-commits", item.n, item.head, page],
+    queryFn: () => read({ ...target, n: item.n, page }),
+  });
+  return (
+    <View>
+      {q.isLoading && <Txt muted>读取提交…</Txt>}
+      {q.error && (
+        <Action label="提交读取失败，重试" onPress={() => void q.refetch()} />
+      )}
+      {q.data?.map((row) => (
+        <CommitRow key={row.sha} row={row} />
+      ))}
+      {q.data?.length === 0 && (
+        <Txt muted>{page === 1 ? "暂无提交" : "已到最后一页"}</Txt>
+      )}
+      <Row>
+        {page > 1 && (
+          <Action label="上一页" onPress={() => setPage(page - 1)} />
+        )}
+        {!!q.data?.length && q.data.length >= 30 && (
+          <Action label="下一页" onPress={() => setPage(page + 1)} />
+        )}
+      </Row>
+    </View>
+  );
+}
+
+function PushBatch({ ids, target }: { ids: string[]; target: api.Target }) {
+  const read = useRpc(api.pushed);
+  const q = useQuery({
+    ...readCache,
+    staleTime: Infinity,
+    queryKey: [...cacheKey(target), "push-commits", ids],
+    queryFn: () => read({ ...target, ids }),
+  });
+  const { repo } = useContext(ForgeLinks);
+  return (
+    <>
+      {(
+        q.data ??
+        ids.map((sha) => ({
+          sha,
+          subject: q.isLoading ? "读取提交…" : "提交详情不可用",
+          author: "",
+          url: repo + "/commit/" + sha,
+        }))
+      ).map((row) => (
+        <CommitRow row={row} key={row.sha} />
+      ))}
+      {q.error && (
+        <Action label="重试读取提交" onPress={() => void q.refetch()} />
+      )}
+    </>
+  );
+}
+export function PushList({
+  ids,
+  target,
+}: {
+  ids: string[];
+  target: api.Target;
+}) {
+  const [count, setCount] = useState(5);
+  return (
+    <>
+      {Array.from(
+        { length: Math.ceil(Math.min(ids.length, count) / 5) },
+        (_, i) => (
+          <PushBatch
+            key={ids[i * 5]}
+            ids={ids.slice(i * 5, i * 5 + 5)}
+            target={target}
+          />
+        ),
+      )}
+      {ids.length > count && (
+        <Action
+          label={"更多提交 · 剩余 " + (ids.length - count)}
+          onPress={() => setCount(count + 5)}
+        />
+      )}
+    </>
+  );
+}
+
+const styles: Record<api.MergeStyle, string> = {
+  merge: "创建合并提交",
+  squash: "压缩合并",
+  rebase: "变基合并",
+  "rebase-merge": "变基并创建合并提交",
+  "fast-forward-only": "仅快进合并",
+};
+const states: Record<string, string> = {
+  success: "成功",
+  pending: "等待中",
+  failure: "失败",
+  error: "出错",
+  warning: "警告",
+};
+function Checks({ item, target }: { item: api.Item; target: api.Target }) {
+  const c = useColors();
+  const [open, setOpen] = useState(true),
+    [page, setPage] = useState(1),
+    read = useRpc(api.checks),
+    { follow } = useContext(ForgeLinks);
+  const q = useQuery({
+    ...readCache,
+    queryKey: [...cacheKey(target), "pr-checks", item.head, page],
+    queryFn: () => read({ ...target, head: item.head, page }),
+    retry: false,
+  });
+  if (q.error)
+    return (
+      <Action label="检查结果读取失败，重试" onPress={() => void q.refetch()} />
+    );
+  if (!q.data) return <Txt muted>读取检查结果…</Txt>;
+  if (!q.data.rows.length && page === 1)
+    return <Txt muted>此提交暂无检查记录</Txt>;
+  return (
+    <View>
+      <Action
+        icon={open ? "ChevronDown" : "ChevronRight"}
+        label={
+          q.data.state === "success"
+            ? "所有检查均成功"
+            : "检查状态 · " + (states[q.data.state] || q.data.state)
+        }
+        onPress={() => setOpen(!open)}
+      />
+      {open && (
+        <>
+          {q.data.rows.map((s, i) => (
+            <Row key={s.name + i}>
+              <Icon
+                name={
+                  s.state === "success"
+                    ? "Check"
+                    : s.state === "pending"
+                      ? "Clock"
+                      : "CircleAlert"
+                }
+                size={16}
+                color={
+                  s.state === "success"
+                    ? c.statusSuccess
+                    : s.state === "failure" || s.state === "error"
+                      ? c.statusDanger
+                      : c.foregroundMuted
+                }
+              />
+              <Txt>
+                {s.name} · {states[s.state] || s.state}
+              </Txt>
+              {!!s.detail && (
+                <Txt muted size={12}>
+                  {s.detail}
+                </Txt>
+              )}
+              {!!s.url && <Action label="详情" onPress={() => follow(s.url)} />}
+            </Row>
+          ))}
+          <Row>
+            {page > 1 && (
+              <Action label="上一页检查" onPress={() => setPage(page - 1)} />
+            )}
+            {q.data.rows.length >= 30 && (
+              <Action label="更多检查" onPress={() => setPage(page + 1)} />
+            )}
+          </Row>
+        </>
+      )}
+    </View>
+  );
+}
+export function MergeBox({
+  item,
+  target,
+  methods,
+  write,
+  busy,
+  submit,
+}: {
+  item: api.Item;
+  target: api.Target;
+  methods: api.MergeStyle[];
+  write: boolean;
+  busy: boolean;
+  submit: (cmd: api.Command, done: () => void) => void;
+}) {
+  const c = useColors(),
+    [choice, choose] = useState<api.MergeStyle>(),
+    [confirm, setConfirm] = useState(false),
+    [sent, setSent] = useState(false);
+  const method = choice && methods.includes(choice) ? choice : methods[0];
+  const reason =
+    item.state === "merged" || sent
+      ? "此 PR 已合并"
+      : item.state === "closed"
+        ? "此 PR 已关闭"
+        : item.draft
+          ? "草稿 PR，等待标记为就绪"
+          : item.mergeable !== true
+            ? "当前无法自动合并，请检查冲突或刷新状态"
+            : !write
+              ? "当前账号没有合并权限"
+              : !method
+                ? "仓库未提供可用的合并方式"
+                : "";
+  return (
+    <View
+      style={{
+        borderColor: c.border,
+        borderWidth: 1,
+        borderRadius: 6,
+        padding: 10,
+        gap: 6,
+      }}
+    >
+      {item.state === "open" && !!item.head && (
+        <Checks item={item} target={target} />
+      )}
+      <Txt bold>{reason || "此 PR 可以自动合并"}</Txt>
+      {!reason &&
+        method &&
+        (confirm ? (
+          <>
+            <Txt>
+              {styles[method]} · {item.branch} · {item.head.slice(0, 10)}
+            </Txt>
+            <Row>
+              <Action
+                label="取消"
+                disabled={busy}
+                onPress={() => setConfirm(false)}
+              />
+              <Action
+                primary
+                label="确认合并"
+                disabled={busy}
+                onPress={() => {
+                  setConfirm(false);
+                  submit({ op: "merge", method, head: item.head }, () =>
+                    setSent(true),
+                  );
+                }}
+              />
+            </Row>
+          </>
+        ) : (
+          <Row>
+            <Action
+              primary
+              label={styles[method]}
+              icon="GitMerge"
+              disabled={busy}
+              onPress={() => setConfirm(true)}
+            />
+            {methods.length > 1 && (
+              <ActionMenu
+                icon="ChevronDown"
+                label="选择合并方式"
+                disabled={busy}
+                options={() => ({
+                  entries: methods.map((m) => ({
+                    label: styles[m],
+                    icon: m === method ? "Check" : "GitMerge",
+                    run: () => choose(m),
+                  })),
+                })}
+              />
+            )}
+          </Row>
+        ))}
+    </View>
+  );
+}

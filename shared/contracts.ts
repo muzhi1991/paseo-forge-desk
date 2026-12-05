@@ -10,6 +10,17 @@ export const base = z.object({
 });
 const state = z.enum(["open", "closed"]),
   kind = z.enum(["issue", "pull"]);
+export const mergeStyle = z.enum([
+  "merge",
+  "rebase",
+  "rebase-merge",
+  "squash",
+  "fast-forward-only",
+]);
+export type MergeStyle = z.infer<typeof mergeStyle>;
+const sha = text.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i);
+const commit = z.object({ sha: text, subject: text, author: text, url: text });
+export type Commit = z.infer<typeof commit>;
 export const item = z.object({
   n: id,
   kind,
@@ -25,6 +36,8 @@ export const item = z.object({
   milestoneTitle: text.optional(),
   head: text,
   branch: text,
+  draft: z.boolean().optional(),
+  mergeable: z.boolean().optional(),
 });
 export type Item = z.infer<typeof item>;
 const attachmentList = z.array(z.object({ id, name: text, url: text }));
@@ -41,6 +54,8 @@ export const event = z.object({
   commentId: z.number(),
   attachments: attachmentList.optional(),
   reviewId: z.number(),
+  oldTitle: text.optional(),
+  push: z.object({ ids: sha.array(), force: z.boolean() }).optional(),
   updated: text,
 });
 export type Event = z.infer<typeof event>;
@@ -70,6 +85,7 @@ export const identity = defineRpc({
     login: text,
     write: z.boolean(),
     archived: z.boolean(),
+    methods: mergeStyle.array().optional(),
     url: text,
   }),
 });
@@ -122,6 +138,26 @@ export const milestones = defineRpc({
   input: base.extend({ page }),
   output: milestone.array(),
 });
+export const commits = defineRpc({
+  name: "desk.pr-commits",
+  input: base.extend({ n: id, page }),
+  output: commit.array(),
+});
+export const pushed = defineRpc({
+  name: "desk.push-commits",
+  input: base.extend({ ids: sha.array().min(1).max(5) }),
+  output: commit.array(),
+});
+export const checks = defineRpc({
+  name: "desk.pr-checks",
+  input: base.extend({ head: sha, page }),
+  output: z.object({
+    state: text,
+    rows: z.array(
+      z.object({ name: text, state: text, url: text, detail: text }),
+    ),
+  }),
+});
 export const files = defineRpc({
   name: "desk.files",
   input: base.extend({ n: id, page }),
@@ -165,6 +201,7 @@ export const note = z.object({
 export type Note = z.infer<typeof note>;
 export const command = z.discriminatedUnion("op", [
   z.object({ op: z.literal("comment"), body }),
+  z.object({ op: z.literal("merge"), head: sha, method: mergeStyle }),
   z.object({ op: z.literal("edit"), cid: id, body, updated: text }),
   z.object({
     op: z.literal("link-assets"),

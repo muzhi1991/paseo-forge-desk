@@ -71,7 +71,7 @@ Forgejo 17 的引用入口会写入 `@作者 wrote in 原评论链接:`。GitHub
 
 - 时间线按发生顺序混排正文评论和活动，展示操作者、动作、对象、相对时间；悬停时间可看绝对时间。覆盖开启、添加/移除标签、指派、修改里程碑、关闭/重开、其他 Issue/PR 的反向引用，以及 PR 的推送、审查请求、审查结果和合并。条目引用显示来源和方向。正文中的 @ 保留为提及；远端有独立记录时才额外显示提及事件。
 - 当前原型在 Issue #128 演示 bug 标签、关闭、重新打开和 PR #131 的反向引用，PR #131 演示分支、推送、请求审查和关联议题。关闭、重开、指定里程碑、创建引用 Issue 或提交审查都会影响本地时间线。Forgejo 的置顶/取消置顶属于单独的事件类型，与指向其他任务的引用图标区分。
-- 核对原页后，补入了详情里的标签、负责人、PR 来源与目标分支。后续优先补齐可写标签与负责人、PR 提交列表、审查人和检查/冲突状态。订阅、反应、依赖关系、截止日和置顶可按平台能力逐步添加；合并、发布和管理类动作单独评审。
+- 核对原页后，补入了详情里的标签、负责人、PR 来源与目标分支。后续优先补齐可写标签与负责人、审查人。订阅、反应、依赖关系、截止日和置顶可按平台能力逐步添加；发布和管理类动作单独评审。
 - 外链演示分两种：虚构的 atlas-sync 使用本地只读网页快照；仓库选择器中的 Forgejo 和 GitHub 公开样例使用真实条目的网页 URL，其中 Forgejo 样例取自[官方 17.0 发布说明](https://forgejo.org/2026-10-release-v17-0/)。正式连接直接采用 forge 返回的 html_url 或 web_url。
 
 [Forgejo 17 讨论表单](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/templates/repo/issue/view_content.tmpl) · [时间线模板](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/templates/repo/issue/view_content/comments.tmpl) · [侧栏视图](https://codeberg.org/forgejo/forgejo/src/tag/v17.0.1/templates/repo/issue/view_content/sidebar) · [Forgejo 引用规则](https://forgejo.org/docs/v17.0/user/collaboration/linked-references/)
@@ -85,7 +85,7 @@ Forgejo 17 的引用入口会写入 `@作者 wrote in 原评论链接:`。GitHub
 | GitHub | 保留接入位置，后续支持核心流程。独立 Discussions 与 Projects 视连接权限和实现启用。 |
 | GitLab | 保留接入位置，使用 MR 名称，支持多级群组路径。后续按目标实例验证审查和规划功能。 |
 
-Projects 表示平台原生项目看板。展示列、移动卡片和同步回远端各自需要平台支持；首版不建立影子看板。Discussions 表示独立主题，普通条目的讨论始终随详情显示。合并、启动 agent、跨仓库总览留待后续产品评审。
+Projects 表示平台原生项目看板。展示列、移动卡片和同步回远端各自需要平台支持；首版不建立影子看板。Discussions 表示独立主题，普通条目的讨论始终随详情显示。启动 agent、跨仓库总览留待后续产品评审。
 
 ## 本轮评审
 
@@ -94,3 +94,10 @@ Projects 表示平台原生项目看板。展示列、移动卡片和同步回�
 参考：[Forgejo 17 仓库权限](https://forgejo.org/docs/v17.0/user/collaboration/repo-permissions/) · [实例接口定义](https://forgejo.org/docs/v17.0/user/api/usage/) · [上游 Paseo 插件](https://github.com/alysnnix/paseo-github-integration/tree/aa435be4c0f542a0b0b9b7cc43a40e2e45f499bc)
 
 时间线中的本仓库 Issue、PR 和 PR 文件页支持在面板内跳转。「返回上一页」回到来源讨论和阅读位置。「打开原网页」、跨仓库链接及需要评论锚点或查询参数的链接保留浏览器行为。
+
+
+## PR 对话、提交与合并
+
+- 对话时间线按推送事件列出该次推送的提交标题、作者和短 SHA。点击一行可看提交原页。一次先取五条，更长的推送支持继续展开。
+- 提交页按远端顺序分页显示整个 PR 的提交。仓库内的 PR 提交页链接支持在面板里打开与返回。
+- 完整对话的评论框上方展示当前 head 的检查结果和可用合并方式。点击合并后可核对目标分支、方式和短 SHA，确认后才执行。服务端以该 SHA 提交合并请求，由 Forgejo/Gitea 执行分支保护与审查规则。

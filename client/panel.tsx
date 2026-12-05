@@ -1,3 +1,4 @@
+import { CommitPage, MergeBox } from "./pull";
 import type { ReadingMark, ReadingNavigation } from "./useReadingWindow";
 import { timelinePageSize } from "../shared/timeline";
 import {
@@ -46,7 +47,7 @@ const historyEntry = z.object({
   file: fileSelection.optional(),
   n: z.number(),
   kind: z.enum(["issue", "pull"]),
-  view: z.enum(["discussion", "files"]),
+  view: z.enum(["discussion", "commits", "files"]),
   offset: z.number(),
   mark: z.object({ key: z.string(), within: z.number() }).optional(),
   focusedComment: z.number().optional(),
@@ -73,7 +74,7 @@ const persisted = z.object({
         selected: z
           .object({ n: z.number(), kind: z.enum(["issue", "pull"]) })
           .nullable(),
-        view: z.enum(["discussion", "files"]),
+        view: z.enum(["discussion", "commits", "files"]),
       }),
     )
     .optional(),
@@ -247,7 +248,7 @@ function Desk({
     [selected, select] = useState<{ n: number; kind: api.Item["kind"] } | null>(
       nav?.selected || null,
     ),
-    [view, setView] = useState<"discussion" | "files">(
+    [view, setView] = useState<"discussion" | "commits" | "files">(
       nav?.view || "discussion",
     ),
     [file, setFile] = useState(nav?.file ?? initialFile),
@@ -1085,10 +1086,17 @@ function Desk({
                       {item.kind === "pull" && (
                         <Action
                           active={view === "discussion"}
-                          label="讨论"
+                          label="对话"
                           onPress={() =>
                             openItem(item.n, item.kind, "discussion")
                           }
+                        />
+                      )}
+                      {item.kind === "pull" && (
+                        <Action
+                          active={view === "commits"}
+                          label="提交"
+                          onPress={() => openItem(item.n, item.kind, "commits")}
                         />
                       )}
                       {item.kind === "pull" && (
@@ -1150,7 +1158,13 @@ function Desk({
                         </Txt>
                       )}
                     </Row>
-                    {view === "files" ? (
+                    {view === "commits" ? (
+                      <CommitPage
+                        key={item.n + item.head}
+                        item={item}
+                        target={target}
+                      />
+                    ) : view === "files" ? (
                       <Review
                         key={item.head}
                         navigationRef={readingNav}
@@ -1187,6 +1201,19 @@ function Desk({
                     ) : (
                       <>
                         <Discussion
+                          mergeBox={
+                            item.kind === "pull" && !commentAnchor?.focused ? (
+                              <MergeBox
+                                key={item.head}
+                                item={item}
+                                target={target}
+                                methods={who.data.methods ?? []}
+                                write={!!writable}
+                                busy={busy || detail.isRefetching}
+                                submit={(cmd, done) => void change(cmd, done)}
+                              />
+                            ) : null
+                          }
                           tabId={tabId}
                           showTimeline={(id) =>
                             setCommentAnchor(id ? { id, focused: false } : null)

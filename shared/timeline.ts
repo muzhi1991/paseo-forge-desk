@@ -10,6 +10,7 @@ export function groupActivity(rows: Event[]) {
       previous &&
       row.author === previous.author &&
       row.type === previous.type &&
+      row.type !== "pull_push" &&
       !row.reviewId &&
       !previous.reviewId &&
       row.body === previous.body &&

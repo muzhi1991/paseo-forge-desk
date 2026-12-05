@@ -1,3 +1,4 @@
+import { PushList } from "./pull";
 import { ReadingBlock } from "./ReadingBlock";
 import { useReadingWindow, type ReadingNavigation } from "./useReadingWindow";
 import { useTimelineSide } from "./useTimelineSide";
@@ -37,10 +38,12 @@ const labels: Record<string, [string, string]> = {
   commit_ref: ["GitCommit", "从提交引用了此条目"],
   review: ["GitPullRequest", "提交了审查"],
   pull_push: ["GitCommit", "推送了提交"],
+  change_title: ["Pencil", "修改了标题"],
   review_request: ["User", "请求审查"],
   merge_pull: ["GitMerge", "合并了 PR"],
 };
 export function Discussion({
+  mergeBox,
   tabId,
   anchor,
   scrollToComment,
@@ -59,6 +62,7 @@ export function Discussion({
   save,
   onOpen,
 }: {
+  mergeBox: React.ReactNode;
   tabId: string;
   target: api.Target;
   item: api.Item;
@@ -502,9 +506,33 @@ export function Discussion({
             </View>
             <Txt bold>{e.author}</Txt>
             <Txt muted>
-              {action} · {new Date(e.at).toLocaleString()}
+              {e.push?.force
+                ? "强制推送"
+                : e.push?.ids.length
+                  ? "推送了 " + e.push.ids.length + " 个提交"
+                  : action}{" "}
+              · {new Date(e.at).toLocaleString()}
             </Txt>
           </Row>
+          {!!e.push?.ids.length && (
+            <PushList ids={e.push.ids} target={target} />
+          )}
+          {e.type === "pull_push" && !e.push?.ids.length && (
+            <Action
+              label="查看 PR 提交"
+              onPress={() => open(item.url + "/commits")}
+            />
+          )}
+          {e.oldTitle && (
+            <Text
+              style={{
+                textDecorationLine: "line-through",
+                color: c.foregroundMuted,
+              }}
+            >
+              {e.oldTitle}
+            </Text>
+          )}
           {e.type === "commit_ref" && e.targetUrl ? (
             <Text
               accessibilityRole="link"
@@ -902,6 +930,7 @@ export function Discussion({
           />
         </>
       )}
+      {mergeBox}
       {canWrite && !receipt && (
         <Editor
           target={target}
