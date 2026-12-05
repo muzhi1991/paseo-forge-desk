@@ -261,8 +261,95 @@ export function Discussion({
                 <Txt bold>{e.author}</Txt>
                 <Txt muted>{new Date(e.at).toLocaleString()}</Txt>
               </View>
-              <Button label="⋯" onPress={() => setMenu(e)} />
+              <Button
+                label="⋯"
+                active={menu?.id === e.id}
+                onPress={() =>
+                  setMenu((current) => (current?.id === e.id ? null : e))
+                }
+              />
             </View>
+            {menu?.id === e.id && !pending && (
+              <View
+                style={{
+                  padding: 8,
+                  borderBottomWidth: 1,
+                  borderColor: c.border,
+                }}
+              >
+                <Row>
+                  <Button
+                    label="复制链接"
+                    onPress={() =>
+                      void copied(
+                        menu.url ||
+                          item.url + "#issuecomment-" + menu.commentId,
+                      )
+                    }
+                  />
+                  <Button
+                    label="复制 Markdown"
+                    onPress={() => void copied(menu.body)}
+                  />
+                  {canWrite && (
+                    <>
+                      <Button
+                        label="引用回复"
+                        onPress={() => {
+                          save((draft ? draft + "\n\n" : "") + quote(menu));
+                          setFocus((v) => v + 1);
+                          setMenu(null);
+                        }}
+                      />
+                      <Button
+                        label="在新 Issue 中引用"
+                        onPress={() => {
+                          setTitle("");
+                          confirm("reference");
+                        }}
+                      />
+                    </>
+                  )}
+                  {canWrite && (who.write || who.login === menu.author) && (
+                    <>
+                      <Button
+                        label="编辑"
+                        onPress={() => {
+                          setEdit(menu);
+                          setEditText(menu.body);
+                          setEditFiles([]);
+                          setMenu(null);
+                        }}
+                      />
+                      <Button label="删除" onPress={() => confirm("delete")} />
+                    </>
+                  )}
+                  {canWrite && (
+                    <Row>
+                      {(["+1", "heart", "hooray"] as const).map((emoji, i) => (
+                        <Button
+                          key={emoji}
+                          label={["👍", "❤️", "🎉"][i]}
+                          onPress={() => {
+                            const cid = menu.commentId;
+                            setMenu(null);
+                            void run(async () => {
+                              await cmd({
+                                op: "react",
+                                cid,
+                                emoji,
+                                remove: false,
+                              });
+                            });
+                          }}
+                        />
+                      ))}
+                    </Row>
+                  )}
+                  <Button label="收起" onPress={() => setMenu(null)} />
+                </Row>
+              </View>
+            )}
             <View style={{ padding: 10 }}>
               {own ? (
                 <Editor
@@ -342,82 +429,6 @@ export function Discussion({
           }
         />
       )}
-      <Modal
-        title="评论操作"
-        open={!!menu && !pending}
-        onOpenChange={(v) => {
-          if (!v) setMenu(null);
-        }}
-      >
-        <Modal.Content>
-          {menu && (
-            <View style={{ gap: 6 }}>
-              <Button
-                label="复制链接"
-                onPress={() =>
-                  void copied(
-                    menu.url || item.url + "#issuecomment-" + menu.commentId,
-                  )
-                }
-              />
-              <Button
-                label="复制 Markdown"
-                onPress={() => void copied(menu.body)}
-              />
-              {canWrite && (
-                <>
-                  <Button
-                    label="引用回复"
-                    onPress={() => {
-                      save((draft ? draft + "\n\n" : "") + quote(menu));
-                      setFocus((v) => v + 1);
-                      setMenu(null);
-                    }}
-                  />
-                  <Button
-                    label="在新 Issue 中引用"
-                    onPress={() => {
-                      setTitle("");
-                      confirm("reference");
-                    }}
-                  />
-                </>
-              )}
-              {canWrite && (who.write || who.login === menu.author) && (
-                <>
-                  <Button
-                    label="编辑"
-                    onPress={() => {
-                      setEdit(menu);
-                      setEditText(menu.body);
-                      setEditFiles([]);
-                      setMenu(null);
-                    }}
-                  />
-                  <Button label="删除" onPress={() => confirm("delete")} />
-                </>
-              )}
-              {canWrite && (
-                <Row>
-                  {(["+1", "heart", "hooray"] as const).map((emoji, i) => (
-                    <Button
-                      key={emoji}
-                      label={["👍", "❤️", "🎉"][i]}
-                      onPress={() => {
-                        const cid = menu.commentId;
-                        setMenu(null);
-                        void run(async () => {
-                          await cmd({ op: "react", cid, emoji, remove: false });
-                        });
-                      }}
-                    />
-                  ))}
-                </Row>
-              )}
-            </View>
-          )}
-        </Modal.Content>
-      </Modal>
       <Modal
         title={
           pending === "delete"
