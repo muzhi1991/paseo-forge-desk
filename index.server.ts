@@ -3,7 +3,16 @@ import type {
   PluginHandlerContext,
 } from "@getpaseo/plugin/server";
 import * as api from "./shared/contracts.ts";
-import { discover, resolveTarget } from "./server/config.ts";
+import {
+  listConnections,
+  verifyConnection,
+} from "./shared/connectionSettings.ts";
+import {
+  discover,
+  resolveTarget,
+  connectionList,
+  checkConnection,
+} from "./server/config.ts";
 import { connect } from "./server/providers.ts";
 async function repository(t: api.Target, ctx: PluginHandlerContext) {
   return connect(
@@ -22,6 +31,8 @@ async function directory(ctx: PluginHandlerContext, id: string) {
   return workspace.directory ?? undefined;
 }
 export default function contribute(server: PluginServerContext) {
+  server.handle(listConnections, () => connectionList());
+  server.handle(verifyConnection, (draft) => checkConnection(draft));
   server.handle(api.targets, async (i, ctx) =>
     discover(i.workspaceId, await directory(ctx, i.workspaceId)),
   );

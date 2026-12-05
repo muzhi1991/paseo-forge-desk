@@ -278,6 +278,18 @@ export class Forge {
   private req(path: string, method = "GET", data?: unknown) {
     return this.call(this.root + path, method, data);
   }
+  async verifyLogin() {
+    let user;
+    try {
+      user = await this.call("/user");
+    } catch (error) {
+      if (error instanceof SyntaxError) throw Error("响应格式错误，请检查实例根地址。");
+      throw error;
+    }
+    const name = login(user);
+    if (!name) throw Error("实例未返回登录账号，请检查地址和 token。");
+    return name;
+  }
   async identity() {
     const [user, repo] = await Promise.all([this.call("/user"), this.req("")]);
     const flags: Record<MergeStyle, boolean> = {

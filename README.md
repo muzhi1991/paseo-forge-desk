@@ -15,7 +15,9 @@ paseo plugin ls forge-desk
 
 ## 连接仓库
 
-在 daemon 主机创建仅自己可读的 `~/.config/forge-desk/connections.json`。服务地址、凭据和仓库清单都放在这台机器上。文件路径可通过 daemon 的 `FORGE_DESK_CONFIG` 环境变量指定。
+在 **设置 → 插件 → 已安装 → Forge Desk** 的「Forge 连接」区域选择已有连接或添加连接，填写实例根 URL 和访问令牌。点击 **验证** 查看登录账号，点击 **保存** 验证并写入 daemon。编辑已有连接可留空令牌以沿用原凭据，更换地址时需要重新输入令牌。
+
+如需使用环境变量或配置 SSH 别名，也可在 daemon 主机创建仅自己可读的 `~/.config/forge-desk/connections.json`。服务地址、凭据和仓库清单都放在这台机器上。文件路径可通过 daemon 的 `FORGE_DESK_CONFIG` 环境变量指定。
 
 ```json
 {

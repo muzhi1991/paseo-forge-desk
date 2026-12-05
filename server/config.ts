@@ -1,6 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import type { ConnectionDraft } from "../shared/connectionSettings.ts";
+import { Forge } from "./forge.ts";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -42,17 +45,80 @@ const schema = z.object({
   connections: z.array(entry),
   bindings: z.record(z.string(), binding).default({}),
 });
-export async function settings() {
-  const file =
+function configFile() {
+  return (
     process.env.FORGE_DESK_CONFIG ||
-    join(homedir(), ".config", "forge-desk", "connections.json");
+    join(homedir(), ".config", "forge-desk", "connections.json")
+  );
+}
+export async function settings() {
   try {
-    return schema.parse(JSON.parse(await readFile(file, "utf8")));
-  } catch {
+    return schema.parse(JSON.parse(await readFile(configFile(), "utf8")));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return schema.parse({ connections: [] });
     throw Error(
       "请在 daemon 主机配置 Forge Desk 的 connections.json，并检查格式。",
     );
   }
+}
+export async function connectionList() {
+  return (await settings()).connections.map(({ id, kind, url }) => ({
+    id,
+    kind,
+    url,
+  }));
+}
+
+let pendingSave = Promise.resolve();
+export function checkConnection(draft: ConnectionDraft) {
+  if (!draft.save) return checkAndSave(draft);
+  const result = pendingSave.then(() => checkAndSave(draft));
+  pendingSave = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+async function checkAndSave(draft: ConnectionDraft) {
+  const config = await settings();
+  const current = config.connections.find((c) => c.id === draft.id);
+  if (draft.create && current) throw Error("连接名称已存在。");
+  if (!draft.create && !current) throw Error("连接已移除，请重新打开设置。");
+  const url = draft.url.trim().replace(/\/+$/, "");
+  const token = draft.token.trim();
+  if (!token && (!current || url !== current.url.replace(/\/+$/, ""))) {
+    throw Error("新增连接或更改地址时，请输入该实例的 token。");
+  }
+  const parsed = entry.safeParse({
+    ...current,
+    id: draft.id,
+    kind: draft.kind,
+    url,
+    ...(token ? { token, tokenEnv: undefined } : {}),
+  });
+  if (!parsed.success)
+    throw Error("请检查连接名称和实例根地址。远程实例需要使用 HTTPS。");
+  const connection = parsed.data;
+  const login = await new Forge(connection, "").verifyLogin();
+  if (draft.save) {
+    if (current)
+      config.connections[config.connections.indexOf(current)] = connection;
+    else config.connections.push(connection);
+    const file = configFile();
+    const temp = file + "." + randomUUID() + ".tmp";
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(temp, JSON.stringify(config, null, 2) + "\n", {
+        flag: "wx",
+        mode: 0o600,
+      });
+      await rename(temp, file);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+  return { login };
 }
 function repositoryFromRemote(remote: string, c: Connection) {
   try {

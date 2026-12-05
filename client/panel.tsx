@@ -236,7 +236,7 @@ export function Panel(props: PluginWorkspacePanelProps) {
               <Txt>
                 {q.data.choices.length
                   ? "选择远端仓库"
-                  : "未找到匹配的 Git remote。请检查工作区 remote 和 daemon 的实例连接。"}
+                  : "未找到匹配的 Git remote。请检查工作区 remote，并在「设置 → 插件 → Forge Desk」中配置连接。"}
               </Txt>
               {picker}
             </Row>
