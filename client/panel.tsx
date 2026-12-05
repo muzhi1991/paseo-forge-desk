@@ -1,3 +1,7 @@
+import {
+  ThreadNavigation,
+  type ThreadNavigationHandle,
+} from "./ThreadNavigation";
 import { useReplyViewport } from "./useReplyViewport";
 import { MenuHost } from "./menu";
 import { Action, uncertainWrite } from "./ui";
@@ -310,6 +314,7 @@ function Desk({
     JSON.stringify([navKey, selected?.kind, selected?.n, view]),
   );
   const detailScroll = replyViewport.scroll;
+  const readingNavigation = useRef<ThreadNavigationHandle>(null);
   const timelineNav = useRef<TimelineNavigation>(null);
   const [jumping, setJumping] = useState(false);
   const jumpToken = useRef(0);
@@ -675,6 +680,10 @@ function Desk({
             {wide && navigation}
             <ScrollView
               ref={detailScroll}
+              onScroll={
+                !wide ? () => readingNavigation.current?.onScroll() : undefined
+              }
+              scrollEventThrottle={80}
               onLayout={replyViewport.reveal}
               key={selected.kind + selected.n}
               keyboardShouldPersistTaps="handled"
@@ -816,40 +825,18 @@ function Desk({
                 </>
               )}
             </ScrollView>
-            {!wide && (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  borderTopWidth: 1,
-                  borderColor: c.border,
-                  backgroundColor: c.surface0,
+            {!wide && !replyViewport.isFocused && (
+              <ThreadNavigation
+                navigationRef={readingNavigation}
+                back={goBack}
+                top={() => {
+                  jumpToken.current++;
+                  setJumping(false);
+                  detailScroll.current?.scrollTo({ y: 0, animated: true });
                 }}
-              >
-                <Action label="返回列表" icon="ChevronLeft" onPress={goBack} />
-                <View style={{ flex: 1, alignItems: "center" }}>
-                  <Txt muted size={12}>
-                    #{selected.n}
-                  </Txt>
-                </View>
-                <Action
-                  label="回到顶部"
-                  icon="ArrowUpToLine"
-                  iconOnly
-                  onPress={() => {
-                    jumpToken.current++;
-                    setJumping(false);
-                    detailScroll.current?.scrollTo({ y: 0, animated: true });
-                  }}
-                />
-                <Action
-                  label={jumping ? "加载讨论中" : "跳到底部"}
-                  icon={jumping ? "Loader" : "ArrowDownToLine"}
-                  iconOnly
-                  disabled={jumping}
-                  onPress={() => void jumpToEnd()}
-                />
-              </View>
+                bottom={() => void jumpToEnd()}
+                loading={jumping}
+              />
             )}
             {replyViewport.inset > 0 && (
               <View style={{ height: replyViewport.inset, flexShrink: 0 }} />

@@ -17,6 +17,7 @@ export function useReplyViewport(scope: string) {
   const focused = useRef(false),
     keyboardTop = useRef<number | null>(null),
     generation = useRef(0);
+  const [isFocused, setIsFocused] = useState(false);
   const [inset, setInset] = useState(0);
   const reveal = useCallback(() => {
     if (focused.current) scroll.current?.scrollToEnd({ animated: true });
@@ -35,16 +36,19 @@ export function useReplyViewport(scope: string) {
   }, []);
   const focusReply = useCallback(() => {
     focused.current = true;
+    setIsFocused(true);
     measure();
     reveal();
   }, [measure, reveal]);
   const blurReply = useCallback(() => {
     focused.current = false;
+    setIsFocused(false);
     ++generation.current;
     setInset(0);
   }, []);
   useEffect(() => {
     focused.current = false;
+    setIsFocused(false);
     setInset(0);
     const clean = () => {
       focused.current = false;
@@ -101,5 +105,14 @@ export function useReplyViewport(scope: string) {
       clean();
     };
   }, [measure, scope]);
-  return { panel, scroll, inset, measure, reveal, focusReply, blurReply };
+  return {
+    panel,
+    scroll,
+    inset,
+    isFocused,
+    measure,
+    reveal,
+    focusReply,
+    blurReply,
+  };
 }
