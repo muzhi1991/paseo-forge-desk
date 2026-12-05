@@ -188,9 +188,54 @@ async function workspaceRemotes(cwd?: string) {
   }
 }
 
+async function submoduleUrls(cwd?: string) {
+  if (!cwd) return [];
+  try {
+    const git = (args: string[]) =>
+      run("git", ["-C", cwd, ...args], { timeout: 3000 });
+    const root = (await git(["rev-parse", "--show-toplevel"])).stdout.trimEnd();
+    const { stdout } = await git([
+      "config",
+      "--no-includes",
+      "-z",
+      "-f",
+      join(root, ".gitmodules"),
+      "--get-regexp",
+      "^submodule\\..*\\.url$",
+    ]);
+    return stdout
+      .split("\0")
+      .filter(Boolean)
+      .map((record) => record.slice(record.indexOf("\n") + 1));
+  } catch {
+    return [];
+  }
+}
+function moduleRemote(url: string, parent?: string) {
+  if (!/^\.\.?\//.test(url)) return url;
+  if (!parent) return "";
+  try {
+    const scp =
+      !parent.includes("://") && parent.match(/^(?:[^@/]+@)?([^:/]+):(.+)$/);
+    const base = scp ? "ssh://" + scp[1] + "/" + scp[2] : parent;
+    return new URL(url, base.replace(/\/+$/, "") + "/").href;
+  } catch {
+    return "";
+  }
+}
+
+export async function searchRepositories(id: string, q: string, page: number) {
+  const c = (await settings()).connections.find((x) => x.id === id);
+  if (!c) throw Error("找不到服务器连接。");
+  return new Forge(c, "").searchRepositories(q, page);
+}
+
 export async function discover(workspaceId: string, cwd?: string) {
   const cfg = await settings(),
-    remotes = await workspaceRemotes(cwd);
+    [remotes, modules] = await Promise.all([
+      workspaceRemotes(cwd),
+      submoduleUrls(cwd),
+    ]);
   const choices: {
     connection: string;
     repo: string;
@@ -221,8 +266,25 @@ export async function discover(workspaceId: string, cwd?: string) {
   );
   const explicit = boundConnection && add(boundConnection, binding.repo);
   const candidates = origins.size ? origins : detected;
+  const parent =
+    remotes.find((r) => r.name === "origin") ??
+    (remotes.length === 1 ? remotes[0] : undefined);
+  const submodules: { connection: string; repo: string }[] = [];
+  for (const url of modules) {
+    const remote = moduleRemote(url, parent?.url);
+    for (const c of cfg.connections) {
+      const repo = repositoryFromRemote(remote, c);
+      if (
+        repo &&
+        !submodules.some((r) => r.connection === c.id && r.repo === repo)
+      )
+        submodules.push({ connection: c.id, repo });
+    }
+  }
   return {
     choices,
+    submodules,
+    connections: cfg.connections.map((c) => c.id),
     preferred: explicit || (candidates.size === 1 ? [...candidates][0] : null),
   };
 }
@@ -232,13 +294,15 @@ export async function resolveTarget(
   repo: string,
   cwd?: string,
   workspaceId?: string,
+  browse = false,
 ) {
   const cfg = await settings();
   const bound = workspaceId ? cfg.bindings[workspaceId] : undefined;
   const c = cfg.connections.find((x) => x.id === id);
   if (
     c &&
-    ((bound?.connection === id && bound.repo === repo) ||
+    ((browse && repository.safeParse(repo).success) ||
+      (bound?.connection === id && bound.repo === repo) ||
       c.repositories.includes(repo) ||
       (await workspaceRemotes(cwd)).some((r) => matches(r.url, c, repo)))
   )

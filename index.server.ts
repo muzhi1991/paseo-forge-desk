@@ -10,6 +10,7 @@ import {
 } from "./shared/connectionSettings.ts";
 import {
   discover,
+  searchRepositories,
   resolveTarget,
   connectionList,
   checkConnection,
@@ -23,6 +24,7 @@ async function repository(t: api.Target, ctx: PluginHandlerContext) {
       t.repo,
       await directory(ctx, t.workspaceId),
       t.workspaceId,
+      t.browse,
     ),
     t.repo,
   );
@@ -36,6 +38,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deleteConnection, removeConnection);
   server.handle(listConnections, () => connectionList());
   server.handle(verifyConnection, (draft) => checkConnection(draft));
+  server.handle(api.searchRepositories, (i) =>
+    searchRepositories(i.connection, i.q, i.page),
+  );
   server.handle(api.targets, async (i, ctx) =>
     discover(i.workspaceId, await directory(ctx, i.workspaceId)),
   );

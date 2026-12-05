@@ -1,3 +1,4 @@
+import { RepoPicker } from "./repoPicker";
 import { CommitPage, MergeBox } from "./pull";
 import type { ReadingMark, ReadingNavigation } from "./useReadingWindow";
 import { timelinePageSize } from "../shared/timeline";
@@ -101,6 +102,7 @@ const historyEntry = z.object({
 });
 const historyLimit = 50;
 const persisted = z.object({
+  browse: z.boolean().optional(),
   selectionScope: z.string().optional(),
   connection: z.string(),
   repo: z.string(),
@@ -158,50 +160,53 @@ export function Panel(props: PluginWorkspacePanelProps) {
       queryKey: ["forge-desk-targets", props.workspaceId, props.revision],
       queryFn: () => read({ workspaceId: props.workspaceId }),
     });
+  const scope = JSON.stringify([
+    props.workspaceId,
+    q.data?.preferred?.connection,
+    q.data?.preferred?.repo,
+  ]);
   const selected =
-    (prefs.selectionScope ===
-      JSON.stringify([
-        props.workspaceId,
-        q.data?.preferred?.connection,
-        q.data?.preferred?.repo,
-      ]) &&
-      q.data?.choices.find(
+    (prefs.selectionScope === scope &&
+      (q.data?.choices.find(
         (x) => x.connection === prefs.connection && x.repo === prefs.repo,
-      )) ||
+      ) ||
+        (prefs.browse &&
+          q.data?.connections?.includes(prefs.connection) && {
+            connection: prefs.connection,
+            repo: prefs.repo,
+            browse: true,
+          }))) ||
     q.data?.preferred;
   const picker = (
     <ActionMenu
       label="选择远端仓库"
       icon="ChevronDown"
       options={() => ({
-        entries: [
-          ...(q.data?.choices ?? []).map((x) => ({
-            label: x.connection + " · " + x.repo,
-            icon:
-              x.connection === selected?.connection && x.repo === selected.repo
-                ? "Check"
-                : "GitFork",
-            run: () =>
+        entries: [],
+        keepOnResize: true,
+        content: (close) => (
+          <RepoPicker
+            choices={q.data?.choices ?? []}
+            modules={q.data?.submodules ?? []}
+            connections={q.data?.connections ?? []}
+            selected={selected}
+            choose={(r, browse) => {
+              close();
+              save({ ...prefs, ...r, browse, selectionScope: scope });
+            }}
+            refresh={() => {
+              close();
               save({
                 ...prefs,
-                repo: x.repo,
-                connection: x.connection,
-                selectionScope: JSON.stringify([
-                  props.workspaceId,
-                  q.data?.preferred?.connection,
-                  q.data?.preferred?.repo,
-                ]),
-              }),
-          })),
-          {
-            label: "重新检测 Git remote",
-            icon: "RefreshCw",
-            run: () => {
-              save({ ...prefs, selectionScope: "", repo: "", connection: "" });
+                browse: false,
+                selectionScope: "",
+                repo: "",
+                connection: "",
+              });
               void q.refetch();
-            },
-          },
-        ],
+            }}
+          />
+        ),
       })}
     />
   );
@@ -250,6 +255,11 @@ export function Panel(props: PluginWorkspacePanelProps) {
                 workspaceId: props.workspaceId,
                 connection: selected.connection,
                 repo: selected.repo,
+                browse:
+                  prefs.browse &&
+                  prefs.selectionScope === scope &&
+                  prefs.repo === selected.repo &&
+                  prefs.connection === selected.connection,
               }}
               tabId={props.tab.id}
               picker={picker}

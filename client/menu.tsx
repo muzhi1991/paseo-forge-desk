@@ -14,6 +14,7 @@ import { Action, Row, Txt, readCache, useColors } from "./ui";
 type Entry = { label: string; icon: string; run: () => void; danger?: boolean };
 type Reaction = { label: string; run: () => void };
 type Options = {
+  keepOnResize?: boolean;
   entries: Entry[];
   reactions?: Reaction[];
   content?: (close: () => void) => React.ReactNode;
@@ -117,7 +118,9 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
       doc?.removeEventListener("keydown", escape);
     };
   }, [menu]);
+  const anchorRef = useRef<Anchor | null>(null);
   function open(anchor: Anchor, actions: Options) {
+    anchorRef.current = anchor;
     anchor.measureInWindow((x, y, w, h) =>
       root.current?.measureInWindow((rx, ry, rw, rh) => {
         const width = Math.min(actions.content ? 340 : 208, rw - 12),
@@ -129,7 +132,10 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
                 (actions.reactions?.length ? 46 : 0) +
                 8 && above > below;
         set({
-          ...actions,
+          entries: actions.entries,
+          reactions: actions.reactions,
+          content: actions.content,
+          keepOnResize: actions.keepOnResize,
           width,
           left: Math.max(6, Math.min(rw - width - 6, x - rx + w - width)),
           ...(up ? { bottom: rh - (y - ry) + 3 } : { top: y - ry + h + 3 }),
@@ -150,7 +156,11 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
       <View
         ref={root}
         collapsable={false}
-        onLayout={() => set(null)}
+        onLayout={() => {
+          if (menu?.keepOnResize && anchorRef.current)
+            open(anchorRef.current, menu);
+          else set(null);
+        }}
         style={{ flex: 1, minHeight: 0 }}
       >
         <SuggestionHost>{children}</SuggestionHost>

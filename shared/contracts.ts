@@ -7,6 +7,7 @@ export const base = z.object({
   workspaceId: text.min(1),
   connection: text.min(1),
   repo: text.min(1),
+  browse: z.boolean().optional(),
 });
 const state = z.enum(["open", "closed"]),
   kind = z.enum(["issue", "pull"]);
@@ -78,8 +79,15 @@ export const targets = defineRpc({
   input: z.object({ workspaceId: text }),
   output: z.object({
     choices: z.array(base.omit({ workspaceId: true }).extend({ kind: text })),
+    submodules: z.array(z.object({ connection: text, repo: text })).optional(),
+    connections: text.array().optional(),
     preferred: base.omit({ workspaceId: true }).nullable(),
   }),
+});
+export const searchRepositories = defineRpc({
+  name: "desk.search-repositories",
+  input: z.object({ connection: text, q: text.max(256), page }),
+  output: text.array(),
 });
 export const identity = defineRpc({
   name: "desk.identity",

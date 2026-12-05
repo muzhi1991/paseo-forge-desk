@@ -278,12 +278,24 @@ export class Forge {
   private req(path: string, method = "GET", data?: unknown) {
     return this.call(this.root + path, method, data);
   }
+  async searchRepositories(q: string, page: number): Promise<string[]> {
+    const params = new URLSearchParams({
+      q,
+      page: String(page),
+      limit: "20",
+      private: "true",
+      sort: "alpha",
+    });
+    const result = await this.call("/repos/search?" + params);
+    return result.data.map((r: Obj) => r.full_name);
+  }
   async verifyLogin() {
     let user;
     try {
       user = await this.call("/user");
     } catch (error) {
-      if (error instanceof SyntaxError) throw Error("响应格式错误，请检查实例根地址。");
+      if (error instanceof SyntaxError)
+        throw Error("响应格式错误，请检查实例根地址。");
       throw error;
     }
     const name = login(user);

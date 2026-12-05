@@ -107,6 +107,7 @@ test("discover unlisted workspace repositories and prefer origin", async (t) => 
           kind: "forgejo",
           url: "https://forge.example.org",
           repositories: ["demo/test"],
+          token: "dummy",
         },
       ],
       bindings: { bound: { connection: "team", repo: "private/bound" } },
@@ -121,7 +122,47 @@ test("discover unlisted workspace repositories and prefer origin", async (t) => 
     "upstream",
     "git@forge.example.org:upstream/project.git",
   );
+  await writeFile(
+    join(dir, ".gitmodules"),
+    [
+      '[submodule "sibling"]',
+      "path = libs/sibling",
+      "url = ../library.git",
+      '[submodule "other"]',
+      "path = vendor/other",
+      "url = git@forge.example.org:another/tools.git",
+      '[submodule "external"]',
+      "path = libs/ext",
+      "url = https://other.example.org/org/ext.git",
+    ].join("\n"),
+  );
   const result = await discover("workspace", dir);
+  assert.deepEqual(result.submodules.map((x) => x.repo).sort(), [
+    "another/tools",
+    "team/library",
+  ]);
+  assert.deepEqual(result.connections, ["team"]);
+  assert.equal(
+    (await resolveTarget("team", "another/repository", dir, "workspace", true))
+      .id,
+    "team",
+  );
+  await assert.rejects(
+    resolveTarget("team", "../invalid", dir, "workspace", true),
+  );
+  const { searchRepositories } = await import("../server/config.ts");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = new URL(url);
+    assert.equal(u.pathname, "/api/v1/repos/search");
+    assert.equal(u.searchParams.get("q"), "tool");
+    assert.equal(u.searchParams.get("page"), "2");
+    assert.equal(u.searchParams.get("private"), "true");
+    return Response.json({ data: [{ full_name: "another/tools" }] });
+  });
+  assert.deepEqual(await searchRepositories("team", "tool", 2), [
+    "another/tools",
+  ]);
+
   assert.equal(result.preferred.repo, "team/project");
   assert.deepEqual(result.choices.map((x) => x.repo).sort(), [
     "team/project",
