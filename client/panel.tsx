@@ -994,6 +994,7 @@ function Desk({
                 scrollEventThrottle={80}
                 onLayout={(e) => {
                   detailHeight.current = e.nativeEvent.layout.height;
+                  reviewNav.current?.viewport();
                   timelineNav.current?.viewport(
                     offset.current,
                     detailHeight.current,

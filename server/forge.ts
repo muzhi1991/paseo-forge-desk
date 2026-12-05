@@ -72,7 +72,9 @@ export function mapItem(o: Obj, kind: Item["kind"]): Item {
     branch: o.head && o.base ? o.base.ref + " ← " + o.head.ref : "",
   };
 }
-let cachedDiff: { key: string; raw: string; until: number } | undefined;
+let cachedDiff:
+  | { key: string; index: ReturnType<typeof indexDiff>; until: number }
+  | undefined;
 function unquoteGitPath(value: string) {
   if (!value.startsWith('"')) return value.split("\t")[0];
   return value
@@ -88,25 +90,31 @@ function unquoteGitPath(value: string) {
     )
     .replace(/\\(["\\])/g, "$1");
 }
-export function filePatch(raw: string, path: string, previous: string) {
-  const chunks = raw.split(/^diff --git /m).slice(1);
-  const block = chunks.find(
-    (b) =>
-      b
-        .split("\n@@")[0]
-        .split("\n")
-        .some(
-          (line) =>
-            (line.startsWith("+++ ") &&
-              unquoteGitPath(line.slice(4)) === "b/" + path) ||
-            (line.startsWith("--- ") &&
-              unquoteGitPath(line.slice(4)) === "a/" + path &&
-              b.includes("\n+++ /dev/null")),
-        ) ||
-      b.startsWith("a/" + (previous || path) + " b/" + path + "\n") ||
-      b.includes("\n+++ b/" + path + "\n") ||
-      (b.includes("\n--- a/" + path + "\n") && b.includes("\n+++ /dev/null")),
-  );
+function indexDiff(raw: string) {
+  const paths = new Map<string, string>(),
+    headers = new Map<string, string>();
+  for (const block of raw.split(/^diff --git /m).slice(1)) {
+    const hunk = block.indexOf("\n@@ ");
+    const header = block.slice(0, hunk < 0 ? block.length : hunk).split("\n");
+    headers.set(header[0], block);
+    const to = header.find((line) => line.startsWith("+++ "));
+    const from = header.find((line) => line.startsWith("--- "));
+    const name = to && unquoteGitPath(to.slice(4));
+    if (name?.startsWith("b/")) paths.set(name.slice(2), block);
+    else if (name === "/dev/null" && from)
+      paths.set(unquoteGitPath(from.slice(4)).slice(2), block);
+  }
+  return { paths, headers };
+}
+export function filePatch(
+  source: string | ReturnType<typeof indexDiff>,
+  path: string,
+  previous: string,
+) {
+  const index = typeof source === "string" ? indexDiff(source) : source;
+  const block =
+    index.paths.get(path) ??
+    index.headers.get("a/" + (previous || path) + " b/" + path);
   if (!block)
     return {
       patch: "未找到可定位的文本差异（文件可能为二进制或路径经过转义）。",
@@ -426,7 +434,7 @@ export class Forge {
     await this.checkHead(n, head);
     const key = JSON.stringify([this.c.id, this.c.url, this.root, n, head]);
     if (cachedDiff?.key === key && Date.now() < cachedDiff.until)
-      return filePatch(cachedDiff.raw, path, previous);
+      return filePatch(cachedDiff.index, path, previous);
     const raw = await this.call(
       this.root + "/pulls/" + n + ".diff",
       "GET",
@@ -434,8 +442,8 @@ export class Forge {
       true,
     );
     await this.checkHead(n, head);
-    cachedDiff = { key, raw, until: Date.now() + 30000 };
-    return filePatch(raw, path, previous);
+    cachedDiff = { key, index: indexDiff(raw), until: Date.now() + 30000 };
+    return filePatch(cachedDiff.index, path, previous);
   }
   async contextLines(
     n: number,

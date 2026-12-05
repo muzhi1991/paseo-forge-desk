@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import { View, Text, Pressable, Platform, StyleSheet } from "react-native";
-import { ScrollView, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, Modal } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -36,10 +36,17 @@ type FileInfo = {
   deleted: number;
 };
 type FileProps = { target: api.Target; item: api.Item; file: FileInfo };
-function ContextGap({ gap, target, item, file }: { gap: Gap } & FileProps) {
+type PatchDisplay = { limit: number; openGaps: Set<number> };
+function ContextGap({
+  gap,
+  target,
+  item,
+  file,
+  display,
+}: { gap: Gap; display: PatchDisplay } & FileProps) {
   const c = useColors(),
     read = useRpc(api.contextLines),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(() => display.openGaps.has(gap.line));
   const q = useInfiniteQuery({
     ...readCache,
     queryKey: [
@@ -87,7 +94,11 @@ function ContextGap({ gap, target, item, file }: { gap: Gap } & FileProps) {
               ? "展开 " + gap.length + " 行未修改内容"
               : "查看后续未修改行"
         }
-        onPress={() => setOpen(!open)}
+        onPress={() => {
+          if (open) display.openGaps.delete(gap.line);
+          else display.openGaps.add(gap.line);
+          setOpen(!open);
+        }}
       />
       {open && (
         <>
@@ -155,9 +166,11 @@ function Patch({
   comment,
   wrap,
   scope,
+  display,
   complete,
 }: {
   scope: FileProps;
+  display: PatchDisplay;
   complete: boolean;
   patch: string;
   wrap: boolean;
@@ -165,7 +178,7 @@ function Patch({
 }) {
   const c = useColors(),
     lines = useMemo(() => patchRows(patch, complete), [patch, complete]),
-    [count, show] = useState(160);
+    [count, show] = useState(display.limit);
   const mono = {
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
     fontSize: 13,
@@ -178,7 +191,10 @@ function Patch({
   const body = (
     <View style={{ minWidth: "100%" }}>
       {lines.slice(0, count).map((v, i) => {
-        if (v.gap) return <ContextGap key={i} gap={v.gap} {...scope} />;
+        if (v.gap)
+          return (
+            <ContextGap key={i} gap={v.gap} display={display} {...scope} />
+          );
         const hunk = v.text.startsWith("@@ "),
           change =
             v.line && v.text[0] === "+"
@@ -319,13 +335,22 @@ function Patch({
       {count < lines.length && (
         <Action
           label={"继续显示差异 · 剩余 " + (lines.length - count) + " 行"}
-          onPress={() => show(count + 160)}
+          onPress={() => {
+            display.limit = count + 160;
+            show(display.limit);
+          }}
         />
       )}
     </>
   );
 }
-function FileBlock({
+type DiffProps = FileProps & {
+  wrap: boolean;
+  checkingHead: boolean;
+  comment?: (old: number, line: number) => void;
+  ready?: () => void;
+};
+function FileDiff({
   target,
   item,
   file,
@@ -333,14 +358,10 @@ function FileBlock({
   checkingHead,
   comment,
   ready,
-}: FileProps & {
-  wrap: boolean;
-  checkingHead: boolean;
-  comment?: (old: number, line: number) => void;
-  ready?: () => void;
-}) {
-  const c = useColors(),
-    getDiff = useRpc(api.diff);
+  display,
+  height,
+}: DiffProps & { display: PatchDisplay; height: React.RefObject<number> }) {
+  const getDiff = useRpc(api.diff);
   const diff = useQuery({
     ...readCache,
     gcTime: 60_000,
@@ -362,39 +383,14 @@ function FileBlock({
   }, [ready, diff.data, diff.error]);
   return (
     <View
-      style={{
-        borderColor: c.border,
-        borderWidth: 1,
-        borderRadius: 6,
-        overflow: "hidden",
-        minWidth: 0,
+      style={
+        diff.data || diff.error ? undefined : { minHeight: height.current }
+      }
+      onLayout={(e) => {
+        if (diff.data || diff.error)
+          height.current = e.nativeEvent.layout.height;
       }}
     >
-      <View
-        style={{
-          backgroundColor: c.surface1,
-          padding: 8,
-          gap: 4,
-          borderBottomWidth: 1,
-          borderColor: c.border,
-        }}
-      >
-        <Text
-          selectable
-          style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}
-        >
-          {file.path}
-        </Text>
-        <Row>
-          <Text style={{ color: c.statusSuccess }}>+{file.added}</Text>
-          <Text style={{ color: c.statusDanger }}>−{file.deleted}</Text>
-          {file.previous && file.previous !== file.path ? (
-            <Txt muted size={12}>
-              原路径 {file.previous}
-            </Txt>
-          ) : null}
-        </Row>
-      </View>
       {diff.isLoading && <Txt muted>读取差异…</Txt>}
       {diff.error && (
         <>
@@ -409,11 +405,90 @@ function FileBlock({
         <Patch
           patch={diff.data.patch}
           scope={{ target, item, file }}
+          display={display}
           complete={!diff.data.truncated}
           wrap={wrap}
           comment={diff.data.truncated ? undefined : comment}
         />
       )}
+    </View>
+  );
+}
+function FileBlock({
+  near,
+  layout,
+  ...props
+}: DiffProps & { near: boolean; layout: (y: number, height: number) => void }) {
+  const c = useColors(),
+    { file, ready } = props;
+  const [collapsed, setCollapsed] = useState(false);
+  const height = useRef(120);
+  const [display] = useState<PatchDisplay>(() => ({
+    limit: 160,
+    openGaps: new Set(),
+  }));
+  useEffect(() => {
+    if (collapsed && ready) ready();
+  }, [collapsed, ready]);
+  return (
+    <View
+      onLayout={(e) =>
+        layout(e.nativeEvent.layout.y, e.nativeEvent.layout.height)
+      }
+      style={{
+        borderColor: c.border,
+        borderWidth: 1,
+        borderRadius: 6,
+        overflow: "hidden",
+        minWidth: 0,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={file.path}
+        accessibilityState={{ expanded: !collapsed }}
+        onPress={() => setCollapsed(!collapsed)}
+        style={{
+          backgroundColor: c.surface1,
+          padding: 8,
+          gap: 4,
+          borderBottomWidth: 1,
+          borderColor: c.border,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon
+            name={collapsed ? "ChevronRight" : "ChevronDown"}
+            size={16}
+            color={c.foregroundMuted}
+          />
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 14,
+              fontWeight: "600",
+              color: c.foreground,
+            }}
+          >
+            {file.path}
+          </Text>
+        </View>
+        <Row>
+          <Text style={{ color: c.statusSuccess }}>+{file.added}</Text>
+          <Text style={{ color: c.statusDanger }}>−{file.deleted}</Text>
+          {file.previous && file.previous !== file.path ? (
+            <Txt muted size={12}>
+              原路径 {file.previous}
+            </Txt>
+          ) : null}
+        </Row>
+      </Pressable>
+      {!collapsed &&
+        (near ? (
+          <FileDiff {...props} height={height} display={display} />
+        ) : (
+          <View style={{ height: height.current }} />
+        ))}
     </View>
   );
 }
@@ -476,46 +551,70 @@ export function Review({
   );
   const shown = all.slice(0, count),
     last = shown.at(-1);
-  const root = useRef<View>(null),
-    marker = useRef<View>(null),
-    rootY = useRef(0),
+  const rootY = useRef(0),
     loaded = useRef(""),
     pending = useRef(false);
+  const positions = useRef(new Map<string, { y: number; height: number }>());
+  const [window, setWindow] = useState({ first: 0, end: 1 });
+  const frame = useRef<number | null>(null);
+  const latest = useRef(updateViewport);
+  latest.current = updateViewport;
   function check() {
-    if (
-      !last ||
-      loaded.current !== last.path ||
-      !root.current ||
-      !marker.current ||
-      pending.current ||
-      files.error ||
-      files.isFetching
-    )
-      return;
-    const container = root.current;
-    marker.current.measureLayout(container, (_x, end) => {
-      if (
-        root.current !== container ||
-        loaded.current !== last.path ||
-        pending.current
-      )
-        return;
-      const { y, height } = viewportInfo();
-      if (!height || rootY.current + end > y + height + 160) return;
-      if (count < all.length) {
-        loaded.current = "";
-        setCount(count + 1);
-        setFileSelection({
-          page: files.data?.pages.length ?? 1,
-          path: all[count].path,
-        });
-      } else if (files.hasNextPage) {
-        pending.current = true;
-        void files.fetchNextPage({ cancelRefetch: false }).finally(() => {
-          pending.current = false;
-        });
-      }
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      latest.current();
     });
+  }
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  function updateViewport() {
+    const { y, height } = viewportInfo();
+    if (!height) return;
+    const top = y - rootY.current - 320,
+      bottom = y - rootY.current + height + 320;
+    // File blocks stay in order. Find the visible range without measuring native
+    // views on each scroll. Unmeasured tail blocks wait for their layout event.
+    function bound(value: number, useEnd: boolean) {
+      let lo = 0,
+        hi = shown.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1,
+          rect = positions.current.get(shown[mid].path);
+        if (rect && rect.y + (useEnd ? rect.height : 0) < value) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    const first = bound(top, true),
+      end = bound(bottom, false);
+    setWindow((prev) =>
+      prev.first === first && prev.end === end ? prev : { first, end },
+    );
+
+    const tail = last && positions.current.get(last.path);
+    if (!tail || pending.current || files.error || files.isFetching) return;
+    const tailEnd = rootY.current + tail.y + tail.height;
+    if (tailEnd > y + height + 160) return;
+    if (loaded.current !== last.path && tailEnd >= y - 320) return;
+    if (count < all.length) {
+      loaded.current = "";
+      setCount(count + 1);
+      setFileSelection({
+        page: files.data?.pages.length ?? 1,
+        path: all[count].path,
+      });
+    } else if (files.hasNextPage) {
+      pending.current = true;
+      void files.fetchNextPage({ cancelRefetch: false }).finally(() => {
+        pending.current = false;
+        check();
+      });
+    }
   }
   useImperativeHandle(navigationRef, () => ({ viewport: check }));
   useEffect(() => {
@@ -526,7 +625,6 @@ export function Review({
       save({ head: item.head, notes: [], summary: "", verdict: "COMMENT" });
   return (
     <View
-      ref={root}
       collapsable={false}
       onLayout={(e) => {
         rootY.current = e.nativeEvent.layout.y;
@@ -548,6 +646,11 @@ export function Review({
       {shown.map((file, i) => (
         <FileBlock
           key={file.path}
+          near={i >= window.first && i < window.end}
+          layout={(y, height) => {
+            positions.current.set(file.path, { y, height });
+            check();
+          }}
           target={target}
           item={item}
           file={file}
@@ -578,12 +681,6 @@ export function Review({
           }
         />
       ))}
-      <View
-        ref={marker}
-        collapsable={false}
-        onLayout={check}
-        style={{ height: 1 }}
-      />
       {files.isFetching && <Txt muted>读取文件…</Txt>}
       {files.error && (
         <>

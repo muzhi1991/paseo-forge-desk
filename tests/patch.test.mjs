@@ -94,3 +94,41 @@ test("a new line before a replacement does not offset the word highlight", () =>
     ["9"],
   );
 });
+
+test("sequential file reads reuse the PR diff and check the revision on cache hits", async (t) => {
+  const forge = new Forge(
+    { url: "https://forge.example.org", token: "dummy" },
+    "team/index-test",
+  );
+  let head = "first",
+    downloads = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (!new URL(url).pathname.endsWith(".diff"))
+      return Response.json({ number: 7, head: { sha: head } });
+    downloads++;
+    return new Response(
+      ["a", "b"]
+        .map(
+          (path) =>
+            "diff --git a/" +
+            path +
+            " b/" +
+            path +
+            "\n--- a/" +
+            path +
+            "\n+++ b/" +
+            path +
+            "\n@@ -1 +1 @@\n-original\n+" +
+            path +
+            "\n",
+        )
+        .join(""),
+    );
+  });
+  assert.match((await forge.diff(7, "a", "", head)).patch, /\+a\n/);
+  assert.match((await forge.diff(7, "b", "", head)).patch, /\+b\n/);
+  assert.equal(downloads, 1);
+  head = "next";
+  await assert.rejects(forge.diff(7, "a", "", "first"), /刷新/);
+  assert.equal(downloads, 1);
+});
