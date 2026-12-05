@@ -33,7 +33,7 @@ const entry = z.object({
     }),
   token: z.string().optional(),
   tokenEnv: z.string().optional(),
-  repositories: z.array(repository),
+  repositories: z.array(repository).default([]),
   sshHosts: z.string().array().default([]),
 });
 export type Connection = z.infer<typeof entry>;
@@ -54,75 +54,92 @@ export async function settings() {
     );
   }
 }
-export async function resolveTarget(id: string, repo: string) {
-  const cfg = await settings(),
-    c = cfg.connections.find(
-      (x) => x.id === id && x.repositories.includes(repo),
-    );
-  if (!c) throw Error("仓库未配置，或连接已移除。");
-  return c;
-}
-export function matches(remote: string, c: Connection, repo: string) {
+function repositoryFromRemote(remote: string, c: Connection) {
   try {
-    const ssh =
+    const scp =
       !remote.includes("://") && remote.match(/^(?:[^@/]+@)?([^:/]+):(.+)$/);
-    const u = ssh ? new URL("ssh://" + ssh[1] + "/" + ssh[2]) : new URL(remote);
-    const base = new URL(c.url),
-      path = u.pathname.replace(/^\/+|\.git\/?$/g, "").replace(/\/$/, "");
-    if (u.protocol === "ssh:")
-      return (
-        [base.hostname, ...c.sshHosts].includes(u.hostname) && path === repo
-      );
-    return (
-      u.origin === base.origin &&
-      path ===
-        [base.pathname.replace(/^\/+|\/+$/g, ""), repo]
-          .filter(Boolean)
-          .join("/")
-    );
+    const u = new URL(scp ? "ssh://" + scp[1] + "/" + scp[2] : remote);
+    const base = new URL(c.url);
+    let path = u.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+    if (u.protocol === "ssh:") {
+      if (
+        ![base.hostname, ...c.sshHosts].some(
+          (host) => host.toLowerCase() === u.hostname.toLowerCase(),
+        )
+      )
+        return;
+    } else {
+      if (u.origin !== base.origin) return;
+      const prefix = base.pathname.replace(/^\/+|\/+$/g, "");
+      if (prefix && !path.startsWith(prefix + "/")) return;
+      if (prefix) path = path.slice(prefix.length + 1);
+    }
+    if (repository.safeParse(path).success) return path;
   } catch {
-    return false;
+    /* Unrecognized or local remote. */
   }
 }
+export function matches(remote: string, c: Connection, repo: string) {
+  return repositoryFromRemote(remote, c) === repo;
+}
+
+async function workspaceRemotes(cwd?: string) {
+  if (!cwd) return [];
+  try {
+    const { stdout } = await run("git", ["-C", cwd, "remote", "-v"], {
+      timeout: 3000,
+    });
+    return stdout.split("\n").flatMap((line) => {
+      const m = /^(\S+)\s+(.+) \(fetch\)$/.exec(line);
+      return m ? [{ name: m[1], url: m[2] }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function discover(workspaceId: string, cwd?: string) {
   const cfg = await settings(),
-    choices = cfg.connections.flatMap((c) =>
-      c.repositories.map((repo) => ({ connection: c.id, repo, kind: c.kind })),
-    );
-  const selected = cfg.bindings[workspaceId];
-  if (
-    selected &&
-    choices.some(
-      (x) => x.connection === selected.connection && x.repo === selected.repo,
-    )
-  )
-    return { choices, preferred: selected };
-  let matchesFound = choices.slice(0, 0);
-  if (cwd)
-    try {
-      const { stdout } = await run(
-        "git",
-        ["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"],
-        { timeout: 3000 },
+    remotes = await workspaceRemotes(cwd);
+  const choices = cfg.connections.flatMap((c) =>
+    c.repositories.map((repo) => ({ connection: c.id, repo, kind: c.kind })),
+  );
+  const detected = new Set<(typeof choices)[number]>(),
+    origins = new Set<(typeof choices)[number]>();
+  for (const remote of remotes)
+    for (const c of cfg.connections) {
+      const repo = repositoryFromRemote(remote.url, c);
+      if (!repo) continue;
+      let choice = choices.find(
+        (x) => x.connection === c.id && x.repo === repo,
       );
-      const urls = stdout
-        .trim()
-        .split("\n")
-        .map((s) => s.slice(s.indexOf(" ") + 1));
-      matchesFound = choices.filter((x) =>
-        urls.some((url) =>
-          matches(
-            url,
-            cfg.connections.find((c) => c.id === x.connection)!,
-            x.repo,
-          ),
-        ),
-      );
-    } catch {
-      /* A workspace can be a directory without a Git checkout. */
+      if (!choice) {
+        choice = { connection: c.id, repo, kind: c.kind };
+        choices.push(choice);
+      }
+      detected.add(choice);
+      if (remote.name === "origin") origins.add(choice);
     }
+  const binding = cfg.bindings[workspaceId];
+  const explicit =
+    binding &&
+    choices.find(
+      (x) => x.connection === binding.connection && x.repo === binding.repo,
+    );
+  const candidates = origins.size ? origins : detected;
   return {
     choices,
-    preferred: matchesFound.length === 1 ? matchesFound[0] : null,
+    preferred: explicit || (candidates.size === 1 ? [...candidates][0] : null),
   };
+}
+
+export async function resolveTarget(id: string, repo: string, cwd?: string) {
+  const c = (await settings()).connections.find((x) => x.id === id);
+  if (
+    c &&
+    (c.repositories.includes(repo) ||
+      (await workspaceRemotes(cwd)).some((r) => matches(r.url, c, repo)))
+  )
+    return c;
+  throw Error("仓库不在当前工作区的 Git remote 或连接清单中。");
 }

@@ -29,6 +29,7 @@ import {
 import { Review } from "./review";
 import { Discussion } from "./discussion";
 const persisted = z.object({
+  selectionScope: z.string().optional(),
   connection: z.string(),
   repo: z.string(),
   nav: z
@@ -78,9 +79,16 @@ export function Panel(props: PluginWorkspacePanelProps) {
       queryFn: () => read({ workspaceId: props.workspaceId }),
     });
   const selected =
-    q.data?.choices.find(
-      (x) => x.connection === prefs.connection && x.repo === prefs.repo,
-    ) || q.data?.preferred;
+    (prefs.selectionScope ===
+      JSON.stringify([
+        props.workspaceId,
+        q.data?.preferred?.connection,
+        q.data?.preferred?.repo,
+      ]) &&
+      q.data?.choices.find(
+        (x) => x.connection === prefs.connection && x.repo === prefs.repo,
+      )) ||
+    q.data?.preferred;
   return (
     <Palette.Provider value={props.theme.colors}>
       <View
@@ -112,8 +120,23 @@ export function Panel(props: PluginWorkspacePanelProps) {
         {(choose || !selected) && q.data && (
           <View>
             {q.data.choices.length === 0 && (
-              <Txt>请在 daemon 主机配置连接和仓库。</Txt>
+              <Txt>
+                未找到匹配的 Git remote。请检查工作区 remote 和 daemon
+                的实例连接。
+              </Txt>
             )}
+            <Button
+              label="重新检测 Git remote"
+              onPress={() => {
+                save({
+                  ...prefs,
+                  selectionScope: "",
+                  repo: "",
+                  connection: "",
+                });
+                void q.refetch();
+              }}
+            />
             {q.data.choices.map((x) => (
               <Button
                 key={x.connection + "/" + x.repo}
@@ -121,7 +144,13 @@ export function Panel(props: PluginWorkspacePanelProps) {
                 onPress={() => {
                   save({
                     ...prefs,
-                    ...{ repo: x.repo, connection: x.connection },
+                    repo: x.repo,
+                    connection: x.connection,
+                    selectionScope: JSON.stringify([
+                      props.workspaceId,
+                      q.data?.preferred?.connection,
+                      q.data?.preferred?.repo,
+                    ]),
                   });
                   setChoose(false);
                 }}

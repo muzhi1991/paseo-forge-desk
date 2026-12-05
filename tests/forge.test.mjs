@@ -82,3 +82,44 @@ test("number search keeps issue and pull request results separate", async (t) =>
   assert.deepEqual(await f.list("issue", "closed", 1, "#7", 0), []);
   assert.equal((await f.list("pull", "closed", 1, "#7", 0))[0].state, "merged");
 });
+
+test("discover unlisted workspace repositories and prefer origin", async (t) => {
+  const { discover, resolveTarget } = await import("../server/config.ts");
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "forge-desk-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "connections.json"),
+    old = process.env.FORGE_DESK_CONFIG;
+  process.env.FORGE_DESK_CONFIG = file;
+  t.after(() => {
+    if (old === undefined) delete process.env.FORGE_DESK_CONFIG;
+    else process.env.FORGE_DESK_CONFIG = old;
+  });
+  await writeFile(
+    file,
+    JSON.stringify({
+      connections: [
+        { id: "team", kind: "forgejo", url: "https://forge.example.org" },
+      ],
+    }),
+  );
+  const git = (...args) => execFileSync("git", ["-C", dir, ...args]);
+  git("init", "-q");
+  git("remote", "add", "origin", "https://forge.example.org/team/project.git");
+  git(
+    "remote",
+    "add",
+    "upstream",
+    "git@forge.example.org:upstream/project.git",
+  );
+  const result = await discover("workspace", dir);
+  assert.equal(result.preferred.repo, "team/project");
+  assert.equal(result.choices.length, 2);
+  assert.equal((await resolveTarget("team", "team/project", dir)).id, "team");
+  await assert.rejects(resolveTarget("team", "other/project", dir));
+  git("remote", "rename", "origin", "fork");
+  assert.equal((await discover("workspace", dir)).preferred, null);
+});
