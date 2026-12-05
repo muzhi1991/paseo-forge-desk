@@ -44,50 +44,38 @@ import { Discussion } from "./discussion";
 function ItemHeading({ item, wide }: { item: api.Item; wide: boolean }) {
   const c = useColors();
   const badge = {
-    open: {
-      label: "开放",
-      icon: item.kind === "pull" ? "GitPullRequest" : "CircleDot",
-      color: c.statusSuccess,
-    },
-    closed: { label: "已关闭", icon: "CircleCheck", color: c.statusDanger },
-    merged: { label: "已合并", icon: "GitMerge", color: "#a371d4" },
+    open: { label: "开放", color: c.statusSuccess },
+    closed: { label: "已关闭", color: c.statusDanger },
+    merged: { label: "已合并", color: "#a371d4" },
   }[item.state];
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 7 }}>
-      <View
-        accessible
+    <Text
+      selectable
+      accessibilityRole="header"
+      style={{
+        color: c.foreground,
+        fontSize: wide ? 20 : 17,
+        lineHeight: wide ? 28 : 24,
+        fontWeight: "600",
+      }}
+    >
+      <Text
         accessibilityLabel={"状态：" + badge.label}
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 4,
+          color: badge.color,
           backgroundColor: c.surface2,
-          borderRadius: 12,
-          paddingHorizontal: 7,
-          paddingVertical: 3,
-        }}
-      >
-        <Icon name={badge.icon} size={14} color={badge.color} />
-        <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground }}>
-          {badge.label}
-        </Text>
-      </View>
-      <Text
-        selectable
-        style={{
-          flex: 1,
-          minWidth: 0,
-          color: c.foreground,
-          fontSize: wide ? 20 : 17,
+          borderRadius: 10,
+          fontSize: 13,
           fontWeight: "600",
         }}
       >
-        <Text style={{ color: c.accent }}>
-          {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
-        </Text>{" "}
-        {item.title}
-      </Text>
-    </View>
+        {`\u00a0${badge.label}\u00a0`}
+      </Text>{" "}
+      <Text style={{ color: c.foregroundMuted, fontSize: wide ? 16 : 14, fontWeight: "500" }}>
+        {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
+      </Text>{" "}
+      {item.title}
+    </Text>
   );
 }
 const fileSelection = z.object({ page: z.number(), path: z.string() });
