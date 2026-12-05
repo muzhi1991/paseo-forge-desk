@@ -41,6 +41,55 @@ import {
 } from "./ui";
 import { Review } from "./review";
 import { Discussion } from "./discussion";
+function ItemHeading({ item, wide }: { item: api.Item; wide: boolean }) {
+  const c = useColors();
+  const badge = {
+    open: {
+      label: "开放",
+      icon: item.kind === "pull" ? "GitPullRequest" : "CircleDot",
+      color: c.statusSuccess,
+    },
+    closed: { label: "已关闭", icon: "CircleCheck", color: c.statusDanger },
+    merged: { label: "已合并", icon: "GitMerge", color: "#a371d4" },
+  }[item.state];
+  return (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 7 }}>
+      <View
+        accessible
+        accessibilityLabel={"状态：" + badge.label}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          backgroundColor: c.surface2,
+          borderRadius: 12,
+          paddingHorizontal: 7,
+          paddingVertical: 3,
+        }}
+      >
+        <Icon name={badge.icon} size={14} color={badge.color} />
+        <Text style={{ fontSize: 12, fontWeight: "600", color: c.foreground }}>
+          {badge.label}
+        </Text>
+      </View>
+      <Text
+        selectable
+        style={{
+          flex: 1,
+          minWidth: 0,
+          color: c.foreground,
+          fontSize: wide ? 20 : 17,
+          fontWeight: "600",
+        }}
+      >
+        <Text style={{ color: c.accent }}>
+          {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
+        </Text>{" "}
+        {item.title}
+      </Text>
+    </View>
+  );
+}
 const fileSelection = z.object({ page: z.number(), path: z.string() });
 const initialFile = { page: 1, path: "" };
 const historyEntry = z.object({
@@ -1098,19 +1147,9 @@ function Desk({
                 {detail.error && <Txt>{String(detail.error)}</Txt>}
                 {item && who.data && (
                   <>
-                    <Txt bold size={wide ? 20 : 17}>
-                      <Text style={{ color: c.accent }}>
-                        {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
-                      </Text>{" "}
-                      {item.title}
-                    </Txt>
+                    <ItemHeading item={item} wide={wide} />
                     <Txt muted>
-                      {
-                        { open: "开放", closed: "已关闭", merged: "已合并" }[
-                          item.state
-                        ]
-                      }{" "}
-                      · {item.author} {item.branch} {item.labels.join(" · ")}{" "}
+                      {item.author} {item.branch} {item.labels.join(" · ")}{" "}
                       {item.assignees.map((a) => "@" + a).join(" ")}
                     </Txt>
                     <Row>
