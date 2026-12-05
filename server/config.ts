@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { ConnectionDraft } from "../shared/connectionSettings.ts";
+import type {
+  ConnectionDraft,
+  ConnectionSummary,
+} from "../shared/connectionSettings.ts";
 import { Forge } from "./forge.ts";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -73,7 +76,10 @@ export async function connectionList() {
 let pendingSave = Promise.resolve();
 export function checkConnection(draft: ConnectionDraft) {
   if (!draft.save) return checkAndSave(draft);
-  const result = pendingSave.then(() => checkAndSave(draft));
+  return queued(() => checkAndSave(draft));
+}
+function queued<T>(operation: () => Promise<T>) {
+  const result = pendingSave.then(operation);
   pendingSave = result.then(
     () => {},
     () => {},
@@ -105,20 +111,38 @@ async function checkAndSave(draft: ConnectionDraft) {
     if (current)
       config.connections[config.connections.indexOf(current)] = connection;
     else config.connections.push(connection);
-    const file = configFile();
-    const temp = file + "." + randomUUID() + ".tmp";
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    try {
-      await writeFile(temp, JSON.stringify(config, null, 2) + "\n", {
-        flag: "wx",
-        mode: 0o600,
-      });
-      await rename(temp, file);
-    } finally {
-      await rm(temp, { force: true });
-    }
+    await writeConfig(config);
   }
   return { login };
+}
+export function removeConnection(target: ConnectionSummary) {
+  return queued(async () => {
+    const config = await settings();
+    const row = config.connections.find((c) => c.id === target.id);
+    if (!row) return {};
+    if (row.url !== target.url || row.kind !== target.kind)
+      throw Error("服务器配置已更改，请重新打开设置后确认。");
+    config.connections = config.connections.filter((c) => c.id !== target.id);
+    for (const [workspace, binding] of Object.entries(config.bindings)) {
+      if (binding.connection === target.id) delete config.bindings[workspace];
+    }
+    await writeConfig(config);
+    return {};
+  });
+}
+async function writeConfig(config: z.infer<typeof schema>) {
+  const file = configFile();
+  const temp = file + "." + randomUUID() + ".tmp";
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(temp, JSON.stringify(config, null, 2) + "\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 function repositoryFromRemote(remote: string, c: Connection) {
   try {

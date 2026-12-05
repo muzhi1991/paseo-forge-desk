@@ -4,6 +4,7 @@ import type {
 } from "@getpaseo/plugin/server";
 import * as api from "./shared/contracts.ts";
 import {
+  deleteConnection,
   listConnections,
   verifyConnection,
 } from "./shared/connectionSettings.ts";
@@ -12,6 +13,7 @@ import {
   resolveTarget,
   connectionList,
   checkConnection,
+  removeConnection,
 } from "./server/config.ts";
 import { connect } from "./server/providers.ts";
 async function repository(t: api.Target, ctx: PluginHandlerContext) {
@@ -31,6 +33,7 @@ async function directory(ctx: PluginHandlerContext, id: string) {
   return workspace.directory ?? undefined;
 }
 export default function contribute(server: PluginServerContext) {
+  server.handle(deleteConnection, removeConnection);
   server.handle(listConnections, () => connectionList());
   server.handle(verifyConnection, (draft) => checkConnection(draft));
   server.handle(api.targets, async (i, ctx) =>

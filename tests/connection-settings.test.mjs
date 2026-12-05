@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectionList, checkConnection } from "../server/config.ts";
+import {
+  connectionList,
+  checkConnection,
+  removeConnection,
+} from "../server/config.ts";
 
 test("verify and save a connection without returning or forwarding stored tokens", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "forge-settings-"));
@@ -52,4 +56,23 @@ test("verify and save a connection without returning or forwarding stored tokens
     /401/,
   );
   assert.equal(await readFile(file, "utf8"), before);
+  const config = JSON.parse(before);
+  config.bindings = {
+    first: { connection: "home", repo: "a/b" },
+    second: { connection: "other", repo: "a/c" },
+  };
+  config.connections.push({ ...config.connections[0], id: "other" });
+  await writeFile(file, JSON.stringify(config));
+  const [home] = await connectionList();
+  await assert.rejects(
+    removeConnection({ ...home, url: "https://stale.example.org" }),
+  );
+  await removeConnection(home);
+  assert.deepEqual(
+    (await connectionList()).map((c) => c.id),
+    ["other"],
+  );
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).bindings, {
+    second: config.bindings.second,
+  });
 });

@@ -1,99 +1,321 @@
 import React, { useEffect, useState } from "react";
-import { useRpc } from "@getpaseo/plugin/client";
-import {
-  SettingsAction,
-  SettingsInput,
-  SettingsSection,
-  SettingsSelect,
-} from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
+import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { SettingsInput, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { Action, Palette, useColors } from "./ui";
 import {
   listConnections,
   verifyConnection,
+  deleteConnection,
   type ConnectionSummary,
 } from "../shared/connectionSettings";
 
-export function ConnectionSettings() {
+export function ConnectionSettings({ theme }: PluginSurfaceProps) {
+  return (
+    <Palette.Provider value={theme.colors}>
+      <Servers />
+    </Palette.Provider>
+  );
+}
+type Page =
+  | { kind: "list" }
+  | { kind: "form"; current?: ConnectionSummary }
+  | { kind: "delete"; current: ConnectionSummary };
+function Servers() {
+  const c = useColors();
   const list = useRpc(listConnections);
+  const remove = useRpc(deleteConnection);
   const [rows, setRows] = useState<ConnectionSummary[]>();
-  const [selected, select] = useState("");
-  const [error, setError] = useState("");
-  const [message, report] = useState("");
+  const [page, navigate] = useState<Page>({ kind: "list" });
+  const [error, fail] = useState("");
+  const [notice, report] = useState("");
   const [attempt, retry] = useState(0);
+  const [busy, working] = useState(false);
+  const [width, resize] = useState(0);
+  const wide = width >= 580;
+  function go(next: Page) {
+    fail("");
+    report("");
+    navigate(next);
+  }
+  function back() {
+    go({ kind: "list" });
+  }
   useEffect(() => {
     let active = true;
     list({})
       .then((result) => {
-        if (active) {
-          setRows(result);
-          select(result[0]?.id ?? "");
-        }
+        if (active) setRows(result);
       })
       .catch((e) => {
-        if (active) setError(String(e));
+        if (active) fail(String(e));
       });
     return () => {
       active = false;
     };
   }, [list, attempt]);
-  if (!rows)
+  async function confirmDelete(current: ConnectionSummary) {
+    working(true);
+    fail("");
+    try {
+      await remove(current);
+      setRows((old) => old?.filter((r) => r.id !== current.id));
+      back();
+      report("已删除连接 " + current.id);
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      working(false);
+    }
+  }
+  if (page.kind === "form")
     return (
-      <SettingsSection title="Forge 连接">
-        <SettingsAction
-          label={error || "读取连接…"}
-          actionLabel="重试"
-          disabled={!error}
+      <ConnectionForm
+        current={page.current}
+        back={back}
+        saved={(record, login) => {
+          setRows((old) =>
+            old?.some((r) => r.id === record.id)
+              ? old.map((r) => (r.id === record.id ? record : r))
+              : [...(old ?? []), record],
+          );
+          back();
+          report("已保存 " + record.id + " · " + login);
+        }}
+      />
+    );
+  if (page.kind === "delete")
+    return (
+      <View style={{ gap: 12 }}>
+        <PageTitle title="删除服务器连接" back={back} disabled={busy} />
+        <Text selectable style={{ color: c.foreground, fontWeight: "600" }}>
+          {page.current.id} · {page.current.url}
+        </Text>
+        <Text style={{ color: c.foregroundMuted }}>
+          将移除本机保存的连接及其工作区绑定。远端仓库会保留。
+        </Text>
+        {!!error && <Text style={{ color: c.statusDanger }}>{error}</Text>}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+          <Action label="取消" onPress={back} disabled={busy} />
+          <Action
+            label="确认删除"
+            primary
+            onPress={() => void confirmDelete(page.current)}
+            disabled={busy}
+          />
+        </View>
+      </View>
+    );
+  const border = { borderTopWidth: 1, borderColor: c.border };
+  return (
+    <View
+      onLayout={(e) => resize(e.nativeEvent.layout.width)}
+      style={{ gap: 10 }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <Text
+          accessibilityRole="header"
+          style={{ fontSize: 18, fontWeight: "600", color: c.foreground }}
+        >
+          远端服务器
+        </Text>
+        <Action
+          label="添加服务器"
+          icon="Plus"
+          primary
+          disabled={!rows}
+          onPress={() => go({ kind: "form" })}
+        />
+      </View>
+      <View
+        style={{
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: c.border,
+          overflow: "hidden",
+        }}
+      >
+        {!!rows?.length && wide && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              backgroundColor: c.surface1,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              gap: 8,
+            }}
+          >
+            {["服务器", "类型", "实例 URL", "操作"].map((label, i) => (
+              <Text
+                key={label}
+                style={[
+                  { fontSize: 12, color: c.foregroundMuted },
+                  i === 0
+                    ? { flex: 1 }
+                    : i === 1
+                      ? { width: 64 }
+                      : i === 2
+                        ? { flex: 2 }
+                        : { width: 80, textAlign: "right" },
+                ]}
+              >
+                {label}
+              </Text>
+            ))}
+          </View>
+        )}
+        {rows?.map((r, i) => (
+          <View
+            key={r.id}
+            style={[
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                gap: 8,
+              },
+              (wide || i > 0) && border,
+            ]}
+          >
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: c.foreground, fontWeight: "600" }}
+              >
+                {r.id}
+              </Text>
+              {!wide && (
+                <Text
+                  numberOfLines={1}
+                  style={{ fontSize: 12, color: c.foregroundMuted }}
+                >
+                  {r.kind === "forgejo" ? "Forgejo" : "Gitea"} · {r.url}
+                </Text>
+              )}
+            </View>
+            {wide && (
+              <>
+                <Text style={{ width: 64, color: c.foregroundMuted }}>
+                  {r.kind === "forgejo" ? "Forgejo" : "Gitea"}
+                </Text>
+                <Text
+                  selectable
+                  numberOfLines={1}
+                  style={{ flex: 2, color: c.foregroundMuted }}
+                >
+                  {r.url}
+                </Text>
+              </>
+            )}
+            <View
+              style={{
+                flexDirection: "row",
+                width: 80,
+                justifyContent: "flex-end",
+              }}
+            >
+              <Action
+                label="编辑"
+                accessibilityLabel={"编辑 " + r.id}
+                icon="Pencil"
+                iconOnly
+                onPress={() => go({ kind: "form", current: r })}
+              />
+              <Action
+                label="删除"
+                accessibilityLabel={"删除 " + r.id}
+                icon="Trash2"
+                iconOnly
+                onPress={() => go({ kind: "delete", current: r })}
+              />
+            </View>
+          </View>
+        ))}
+        {!rows?.length && (
+          <Text style={{ padding: 16, color: c.foregroundMuted }}>
+            {error || (rows ? "尚未添加服务器" : "读取连接…")}
+          </Text>
+        )}
+      </View>
+      {!!error && (
+        <Action
+          label="重试"
           onPress={() => {
-            setError("");
+            fail("");
             retry(attempt + 1);
           }}
         />
-      </SettingsSection>
-    );
+      )}
+      {!!notice && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ color: c.foregroundMuted }}
+        >
+          {notice}
+        </Text>
+      )}
+    </View>
+  );
+}
+function PageTitle({
+  title,
+  back,
+  disabled,
+}: {
+  title: string;
+  back: () => void;
+  disabled: boolean;
+}) {
+  const c = useColors();
   return (
-    <ConnectionForm
-      key={selected}
-      rows={rows}
-      selected={selected}
-      select={(id) => {
-        report("");
-        select(id);
-      }}
-      message={message}
-      report={report}
-      saved={(record) => {
-        setRows((prev) => [
-          ...(prev ?? []).filter((x) => x.id !== record.id),
-          record,
-        ]);
-        select(record.id);
-      }}
-    />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Action
+        label="返回服务器列表"
+        icon="ChevronLeft"
+        iconOnly
+        onPress={back}
+        disabled={disabled}
+      />
+      <Text
+        accessibilityRole="header"
+        style={{
+          fontSize: 18,
+          fontWeight: "600",
+          color: c.foreground,
+          flexShrink: 1,
+        }}
+      >
+        {title}
+      </Text>
+    </View>
   );
 }
 function ConnectionForm({
-  rows,
-  selected,
-  select,
+  current,
+  back,
   saved,
-  message,
-  report,
 }: {
-  rows: ConnectionSummary[];
-  selected: string;
-  select: (id: string) => void;
-  saved: (row: ConnectionSummary) => void;
-  message: string;
-  report: (message: string) => void;
+  current?: ConnectionSummary;
+  back: () => void;
+  saved: (row: ConnectionSummary, login: string) => void;
 }) {
-  const current = rows.find((x) => x.id === selected);
+  const c = useColors();
   const verify = useRpc(verifyConnection);
-  const [id, setId] = useState(selected);
+  const [id, setId] = useState(current?.id ?? "");
   const [kind, setKind] = useState<ConnectionSummary["kind"]>(
     current?.kind ?? "forgejo",
   );
   const [url, setUrl] = useState(current?.url ?? "");
   const [token, setToken] = useState("");
-  const [inputVersion, resetInput] = useState(0);
+  const [message, report] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   function edited() {
@@ -113,8 +335,7 @@ function ConnectionForm({
       });
       if (save) {
         setToken("");
-        resetInput((v) => v + 1);
-        saved(record);
+        saved({ ...record, url: record.url.replace(/\/+$/, "") }, login);
       }
       report((save ? "已保存，登录账号为 " : "验证成功，登录账号为 ") + login);
     } catch (e) {
@@ -126,78 +347,88 @@ function ConnectionForm({
   const disabled =
     busy || !id.trim() || !url.trim() || (!current && !token.trim());
   return (
-    <SettingsSection title="Forge 连接">
-      {!!rows.length && (
+    <View style={{ gap: 10 }}>
+      <PageTitle
+        title={current ? "编辑 " + current.id : "添加服务器"}
+        back={back}
+        disabled={busy}
+      />
+      <View
+        style={{
+          borderWidth: 1,
+          borderColor: c.border,
+          borderRadius: 8,
+          padding: 8,
+        }}
+      >
+        {!current && (
+          <SettingsInput
+            label="连接名称"
+            placeholder="home"
+            onChangeText={(text) => {
+              edited();
+              setId(text);
+            }}
+            disabled={busy}
+          />
+        )}
         <SettingsSelect
-          label="连接"
-          value={selected}
+          label="服务类型"
+          value={kind}
           options={[
-            ...rows.map((x) => ({ label: x.id, value: x.id })),
-            { label: "添加连接", value: "" },
+            { label: "Forgejo", value: "forgejo" },
+            { label: "Gitea", value: "gitea" },
           ]}
-          onValueChange={select}
-          disabled={busy}
-        />
-      )}
-      {!current && (
-        <SettingsInput
-          label="连接名称"
-          placeholder="home"
-          onChangeText={(text) => {
+          onValueChange={(v) => {
             edited();
-            setId(text);
+            setKind(v);
           }}
           disabled={busy}
         />
+        <SettingsInput
+          label="实例 URL"
+          initialValue={url}
+          placeholder="https://git.example.com"
+          onChangeText={(v) => {
+            edited();
+            setUrl(v);
+          }}
+          disabled={busy}
+        />
+        <SettingsInput
+          label="访问令牌"
+          secureTextEntry
+          placeholder={current ? "保留现有凭据" : "输入 token"}
+          onChangeText={(v) => {
+            edited();
+            setToken(v);
+          }}
+          disabled={busy}
+        />
+      </View>
+      {!!(error || message) && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ color: error ? c.statusDanger : c.statusSuccess }}
+        >
+          {error || message}
+        </Text>
       )}
-      <SettingsSelect
-        label="服务类型"
-        value={kind}
-        options={[
-          { label: "Forgejo", value: "forgejo" },
-          { label: "Gitea", value: "gitea" },
-        ]}
-        onValueChange={(v) => {
-          edited();
-          setKind(v);
-        }}
-        disabled={busy}
-      />
-      <SettingsInput
-        label="实例 URL"
-        initialValue={url}
-        placeholder="https://git.example.com"
-        onChangeText={(v) => {
-          edited();
-          setUrl(v);
-        }}
-        disabled={busy}
-      />
-      <SettingsInput
-        key={inputVersion}
-        label="访问令牌"
-        secureTextEntry
-        placeholder={current ? "保留现有凭据" : "输入 token"}
-        onChangeText={(v) => {
-          edited();
-          setToken(v);
-        }}
-        disabled={busy}
-      />
-      <SettingsAction
-        label="验证连接"
-        hint={message}
-        error={error}
-        actionLabel={busy ? "处理中…" : "验证"}
-        disabled={disabled}
-        onPress={() => void submit(false)}
-      />
-      <SettingsAction
-        label="保存连接"
-        actionLabel="保存"
-        disabled={disabled}
-        onPress={() => void submit(true)}
-      />
-    </SettingsSection>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Action
+          label="验证连接"
+          disabled={disabled}
+          onPress={() => void submit(false)}
+        />
+        <View style={{ flex: 1 }} />
+        <Action label="取消" disabled={busy} onPress={back} />
+        <Action
+          primary
+          label={busy ? "处理中…" : "保存"}
+          disabled={disabled}
+          onPress={() => void submit(true)}
+        />
+      </View>
+    </View>
   );
 }

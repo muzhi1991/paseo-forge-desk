@@ -23,3 +23,8 @@ export const verifyConnection = defineRpc({
   input: draft,
   output: z.object({ login: z.string() }),
 });
+export const deleteConnection = defineRpc({
+  name: "desk.delete-connection",
+  input: summary,
+  output: z.object({}),
+});
