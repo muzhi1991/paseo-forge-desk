@@ -163,3 +163,56 @@ test("a merge conflict is distinguished from a stale head", async (t) => {
   response = { message: "head out of date" };
   await assert.rejects(forge.change(3, "pull", cmd), /已有新提交/);
 });
+
+test("commit links retain repository boundaries, filters and anchored web links", async () => {
+  const { commitLink } = await import("../shared/links.ts"),
+    base = root + "/" + repo;
+  assert.equal(commitLink(base + "/commit/" + ids[0], base), ids[0]);
+  for (const url of [
+    root + "/other/repo/commit/" + ids[0],
+    base + "/commit/" + ids[0] + "#diff-1",
+    base + "/commit/" + ids[0] + "?diff=split",
+    base + "/commit/main",
+  ])
+    assert.equal(commitLink(url, base), null);
+});
+test("historical files, hunks and expanded context all use the chosen revision", async (t) => {
+  const urls = [];
+  const raw = [
+    "diff --git a/old.ts b/new.ts",
+    "similarity index 60%",
+    "rename from old.ts",
+    "rename to new.ts",
+    "--- a/old.ts",
+    "+++ b/new.ts",
+    "@@ -2 +2 @@",
+    "-before",
+    "+after",
+    "diff --git a/space name.png b/space name.png",
+    "Binary files a/space name.png and b/space name.png differ",
+    "",
+  ].join("\n");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(String(url));
+    return new Response(
+      String(url).includes("/raw/") ? "unchanged\nafter\n" : raw,
+    );
+  });
+  const files = await forge.files(2, 1, ids[1]);
+  assert.deepEqual(files, [
+    { path: "new.ts", previous: "old.ts", added: 1, deleted: 1 },
+    { path: "space name.png", previous: "", added: 0, deleted: 0 },
+  ]);
+  assert.deepEqual(await forge.files(2, 2, ids[1]), []);
+  assert.match(
+    (await forge.diff(2, "new.ts", "old.ts", ids[4], ids[1])).patch,
+    /\+after/,
+  );
+  assert.deepEqual(
+    (await forge.contextLines(2, "new.ts", ids[4], 1, 1, ids[1])).lines,
+    ["unchanged"],
+  );
+  assert.equal(urls.length, 2);
+  assert.ok(urls[0].endsWith("/git/commits/" + ids[1] + ".diff"));
+  assert.ok(urls[1].endsWith("/raw/new.ts?ref=" + ids[1]));
+});

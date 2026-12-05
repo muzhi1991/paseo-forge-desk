@@ -18,12 +18,16 @@ import { ActionMenu } from "./menu";
 
 function CommitRow({ row }: { row: api.Commit }) {
   const c = useColors(),
-    { follow } = useContext(ForgeLinks);
+    { follow, repo } = useContext(ForgeLinks);
+  const url =
+    repo && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(row.sha)
+      ? repo.replace(/\/$/, "") + "/commit/" + row.sha
+      : row.url;
   return (
     <Pressable
       accessibilityRole="link"
-      disabled={!row.url}
-      onPress={() => follow(row.url)}
+      disabled={!url}
+      onPress={() => follow(url)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -54,14 +58,17 @@ function CommitRow({ row }: { row: api.Commit }) {
   );
 }
 export function CommitPage({
+  page,
+  setPage,
   item,
   target,
 }: {
+  page: number;
+  setPage: (n: number) => void;
   item: api.Item;
   target: api.Target;
 }) {
-  const [page, setPage] = useState(1),
-    read = useRpc(api.commits);
+  const read = useRpc(api.commits);
   const q = useQuery({
     ...readCache,
     queryKey: [...cacheKey(target), "pr-commits", item.n, item.head, page],

@@ -5,7 +5,7 @@ import {
   ThreadNavigation,
   type ThreadNavigationHandle,
 } from "./ThreadNavigation";
-import { itemLink } from "../shared/links";
+import { commitLink, itemLink } from "../shared/links";
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { useReplyViewport } from "./useReplyViewport";
 import { ActionMenu, MenuHost, PickerPage } from "./menu";
@@ -44,6 +44,10 @@ import { Discussion } from "./discussion";
 const fileSelection = z.object({ page: z.number(), path: z.string() });
 const initialFile = { page: 1, path: "" };
 const historyEntry = z.object({
+  commit: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)
+    .optional(),
   file: fileSelection.optional(),
   n: z.number(),
   kind: z.enum(["issue", "pull"]),
@@ -69,6 +73,10 @@ const persisted = z.object({
         history: historyEntry.array().optional(),
         listOffset: z.number().optional(),
         focusedComment: z.number().optional(),
+        commit: z
+          .string()
+          .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)
+          .optional(),
         file: fileSelection.optional(),
         filter: z.number(),
         selected: z
@@ -251,6 +259,7 @@ function Desk({
     [view, setView] = useState<"discussion" | "commits" | "files">(
       nav?.view || "discussion",
     ),
+    [commit, setCommit] = useState(nav?.commit),
     [file, setFile] = useState(nav?.file ?? initialFile),
     [hideList, setHideList] = useState(false);
   const [form, edit] = useState<api.Milestone | null>(null),
@@ -285,6 +294,7 @@ function Desk({
       file,
       listOffset: listOffset.current,
       focusedComment,
+      commit,
     };
     if (JSON.stringify(nav) !== JSON.stringify(next))
       save({ ...prefs, nav: { ...prefs.nav, [navKey]: next } });
@@ -300,6 +310,7 @@ function Desk({
     history,
     file,
     focusedComment,
+    commit,
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
@@ -371,8 +382,10 @@ function Desk({
     kind: api.Item["kind"],
     nextView: typeof view = "discussion",
     commentId?: number,
+    nextCommit?: string,
   ) {
-    const samePage = selected?.n === n && view === nextView;
+    const samePage =
+      selected?.n === n && view === nextView && commit === nextCommit;
     if (samePage && !commentId) return;
     jumpToken.current++;
     setJumping(false);
@@ -381,7 +394,8 @@ function Desk({
         ...selected,
         ...(commentAnchor?.focused ? { focusedComment: commentAnchor.id } : {}),
         view,
-        ...(view === "files" ? { file } : {}),
+        ...(view === "files" || view === "commits" ? { file } : {}),
+        commit,
         offset: restore.current ?? offset.current,
         mark: restoreMark.current ?? readingNav.current?.mark() ?? undefined,
       };
@@ -391,6 +405,7 @@ function Desk({
     restore.current = null;
     restoreMark.current = null;
     setView(nextView);
+    setCommit(nextCommit);
     if (commentId) {
       const inTimeline =
         samePage &&
@@ -413,12 +428,16 @@ function Desk({
     if (!repo) return;
     const page = item?.url || repo.replace(/\/+$/, "") + "/",
       to = itemLink(raw, repo, page);
-    if (to) openItem(to.n, to.kind, to.view, to.commentId);
+    const revision = commitLink(raw, repo, page);
+    if (revision && selected)
+      openItem(selected.n, selected.kind, "files", undefined, revision);
+    else if (to) openItem(to.n, to.kind, to.view, to.commentId);
     else void openLink(raw, page);
   }
   function choose(n: number, kind: api.Item["kind"]) {
     setCommentAnchor(null);
     setFile(initialFile);
+    setCommit(undefined);
     offset.current = 0;
     restore.current = null;
     restoreMark.current = null;
@@ -568,7 +587,11 @@ function Desk({
         : null;
       setCommentAnchor(previousAnchor);
       restoreMark.current = prev.mark ?? null;
-      if (prev.n === selected?.n && prev.view === view) {
+      if (
+        prev.n === selected?.n &&
+        prev.view === view &&
+        prev.commit === commit
+      ) {
         restore.current =
           !!commentAnchor?.focused !== !!previousAnchor?.focused
             ? prev.offset
@@ -580,6 +603,7 @@ function Desk({
       choose(prev.n, prev.kind);
       setCommentAnchor(previousAnchor);
       setView(prev.view);
+      setCommit(prev.commit);
       setFile(prev.file ?? initialFile);
       // A cold thread can have fewer loaded pages. Start at its header in that case.
       const warm =
@@ -673,7 +697,13 @@ function Desk({
           label="打开原网页"
           icon="ExternalLink"
           iconOnly
-          onPress={() => void openLink(item.url)}
+          onPress={() =>
+            void openLink(
+              commit && who.data
+                ? who.data.url + "/commit/" + commit
+                : item.url,
+            )
+          }
         />
       )}
     </View>
@@ -1052,7 +1082,7 @@ function Desk({
                   );
                   replyViewport.reveal();
                 }}
-                key={selected.kind + selected.n + view}
+                key={selected.kind + selected.n + view + (commit ?? "")}
                 keyboardShouldPersistTaps="handled"
                 style={{ flex: 1 }}
                 contentContainerStyle={{ gap: 10, padding: 5 }}
@@ -1102,7 +1132,7 @@ function Desk({
                       )}
                       {item.kind === "pull" && (
                         <Action
-                          active={view === "files"}
+                          active={view === "files" && !commit}
                           label="文件变更"
                           onPress={() => openItem(item.n, item.kind, "files")}
                         />
@@ -1162,12 +1192,15 @@ function Desk({
                     {view === "commits" ? (
                       <CommitPage
                         key={item.n + item.head}
+                        page={file.page}
+                        setPage={(page) => setFile({ path: "", page })}
                         item={item}
                         target={target}
                       />
                     ) : view === "files" ? (
                       <Review
-                        key={item.head}
+                        key={commit ?? "pr:" + item.head}
+                        commit={commit}
                         navigationRef={readingNav}
                         adjustScroll={adjustScroll}
                         recover={recover}
@@ -1175,7 +1208,7 @@ function Desk({
                           y: offset.current,
                           height: detailHeight.current,
                         })}
-                        checkingHead={detail.isRefetching}
+                        checkingHead={!commit && detail.isRefetching}
                         fileSelection={file}
                         setFileSelection={setFile}
                         target={target}
@@ -1196,7 +1229,9 @@ function Desk({
                         }
                         busy={busy || unknownReview === selected.n}
                         self={who.data.login === item.author}
-                        canWrite={!who.data.archived && item.state === "open"}
+                        canWrite={
+                          !commit && !who.data.archived && item.state === "open"
+                        }
                         submit={(cmd, done) => void change(cmd, done)}
                       />
                     ) : (

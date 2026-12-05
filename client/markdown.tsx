@@ -3,7 +3,7 @@ import { Text, View, ScrollView } from "react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import type { Token, Tokens } from "marked";
 import { Lexer } from "./vendor/marked";
-import { itemLink } from "../shared/links";
+import { commitLink, itemLink } from "../shared/links";
 import { useColors } from "./ui";
 
 export const ForgeLinks = createContext({
@@ -22,7 +22,9 @@ export const ForgeMarkdown = React.memo(function ForgeMarkdown({
   const tokens = useMemo(() => {
     if (
       !repo ||
-      !/#(?:\d|issuecomment-)|issues\/|pulls\/|\]\s*[(:\[]/i.test(children)
+      !/#(?:\d|issuecomment-)|commit\/|issues\/|pulls\/|\]\s*[(:\[]/i.test(
+        children,
+      )
     )
       return null;
     try {
@@ -48,7 +50,8 @@ export const ForgeMarkdown = React.memo(function ForgeMarkdown({
     return "tokens" in t && Array.isArray(t.tokens) ? t.tokens : [];
   }
   function needsRouting(t: Token): boolean {
-    if (t.type === "link") return !!itemLink(t.href, repo, page);
+    if (t.type === "link")
+      return !!itemLink(t.href, repo, page) || !!commitLink(t.href, repo, page);
     if (t.type === "text" && !parts(t).length)
       return Array.from(t.text.matchAll(shortRef)).length > 0;
     if (t.type === "list") return t.items.some(needsRouting);

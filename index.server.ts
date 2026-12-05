@@ -64,10 +64,10 @@ export default function contribute(server: PluginServerContext) {
     (await repository(i, ctx)).checks(i.head, i.page),
   );
   server.handle(api.files, async (i, ctx) =>
-    (await repository(i, ctx)).files(i.n, i.page),
+    (await repository(i, ctx)).files(i.n, i.page, i.commit),
   );
   server.handle(api.diff, async (i, ctx) =>
-    (await repository(i, ctx)).diff(i.n, i.path, i.previous, i.head),
+    (await repository(i, ctx)).diff(i.n, i.path, i.previous, i.head, i.commit),
   );
   server.handle(api.contextLines, async (i, ctx) =>
     (await repository(i, ctx)).contextLines(
@@ -76,6 +76,7 @@ export default function contribute(server: PluginServerContext) {
       i.head,
       i.start,
       i.count,
+      i.commit,
     ),
   );
   server.handle(api.suggest, async (i, ctx) =>

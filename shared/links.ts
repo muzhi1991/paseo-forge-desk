@@ -44,3 +44,32 @@ export function itemLink(
     return null;
   }
 }
+
+export function commitLink(
+  raw: string,
+  repository: string,
+  pageUrl = repository + "/",
+) {
+  try {
+    const repo = new URL(repository),
+      url = new URL(raw, pageUrl);
+    if (
+      !/^https?:$/.test(url.protocol) ||
+      url.origin !== repo.origin ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return null;
+    const prefix = repo.pathname.replace(/\/+$/, "") + "/commit/";
+    if (!url.pathname.startsWith(prefix)) return null;
+    return (
+      /^([a-f0-9]{40}|[a-f0-9]{64})\/?$/i
+        .exec(url.pathname.slice(prefix.length))?.[1]
+        .toLowerCase() ?? null
+    );
+  } catch {
+    return null;
+  }
+}

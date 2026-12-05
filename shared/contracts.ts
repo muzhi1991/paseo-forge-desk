@@ -168,7 +168,7 @@ export const checks = defineRpc({
 });
 export const files = defineRpc({
   name: "desk.files",
-  input: base.extend({ n: id, page }),
+  input: base.extend({ n: id, commit: sha.optional(), page }),
   output: z.array(
     z.object({
       path: text,
@@ -180,13 +180,20 @@ export const files = defineRpc({
 });
 export const diff = defineRpc({
   name: "desk.diff",
-  input: base.extend({ n: id, path: text, previous: text, head: text }),
+  input: base.extend({
+    n: id,
+    commit: sha.optional(),
+    path: text,
+    previous: text,
+    head: text,
+  }),
   output: z.object({ patch: text, truncated: z.boolean() }),
 });
 export const contextLines = defineRpc({
   name: "desk.context-lines",
   input: base.extend({
     n: id,
+    commit: sha.optional(),
     path: text,
     head: text,
     start: id,

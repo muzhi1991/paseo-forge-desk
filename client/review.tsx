@@ -36,9 +36,15 @@ type FileInfo = {
   added: number;
   deleted: number;
 };
-type FileProps = { target: api.Target; item: api.Item; file: FileInfo };
+type FileProps = {
+  commit?: string;
+  target: api.Target;
+  item: api.Item;
+  file: FileInfo;
+};
 type PatchDisplay = { limit: number; openGaps: Set<number> };
 function ContextGap({
+  commit,
   gap,
   target,
   item,
@@ -54,7 +60,8 @@ function ContextGap({
       ...cacheKey(target),
       "context",
       item.n,
-      item.head,
+      commit ? "commit" : "pull",
+      commit ?? item.head,
       file.path,
       gap.line,
       gap.length,
@@ -72,7 +79,8 @@ function ContextGap({
         ...target,
         n: item.n,
         path: file.path,
-        head: item.head,
+        head: commit ?? item.head,
+        commit,
         start: gap.line + pageParam,
         count,
       });
@@ -352,6 +360,7 @@ type DiffProps = FileProps & {
   ready?: () => void;
 };
 function FileDiff({
+  commit,
   target,
   item,
   file,
@@ -366,7 +375,14 @@ function FileDiff({
   const diff = useQuery({
     ...readCache,
     gcTime: 60_000,
-    queryKey: [...cacheKey(target), item.n, item.head, "diff", file.path],
+    queryKey: [
+      ...cacheKey(target),
+      item.n,
+      commit ? "commit" : "pull",
+      commit ?? item.head,
+      "diff",
+      file.path,
+    ],
     enabled: !checkingHead,
     queryFn: () =>
       getDiff({
@@ -374,7 +390,8 @@ function FileDiff({
         n: item.n,
         path: file.path,
         previous: file.previous,
-        head: item.head,
+        head: commit ?? item.head,
+        commit,
       }),
   });
   useEffect(() => {
@@ -405,7 +422,7 @@ function FileDiff({
       {diff.data && (
         <Patch
           patch={diff.data.patch}
-          scope={{ target, item, file }}
+          scope={{ target, item, file, commit }}
           display={display}
           complete={!diff.data.truncated}
           wrap={wrap}
@@ -494,6 +511,7 @@ function FileBlock({
   );
 }
 export function Review({
+  commit,
   target,
   item,
   draft,
@@ -510,6 +528,7 @@ export function Review({
   setFileSelection,
   checkingHead,
 }: {
+  commit?: string;
   recover: (
     offset: (key: string) => number | undefined,
     settled: boolean,
@@ -537,10 +556,16 @@ export function Review({
     [edit, setEdit] = useState<{ note: api.Note; index: number } | null>(null);
   const files = useInfiniteQuery({
     ...readCache,
-    queryKey: [...cacheKey(target), item.n, item.head, "changed-files"],
+    queryKey: [
+      ...cacheKey(target),
+      item.n,
+      commit ? "commit" : "pull",
+      commit ?? item.head,
+      "changed-files",
+    ],
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
-      getFiles({ ...target, n: item.n, page: pageParam }),
+      getFiles({ ...target, n: item.n, page: pageParam, commit }),
     getNextPageParam: (last, pages) =>
       last.length && last.at(-1)?.path !== pages.at(-2)?.at(-1)?.path
         ? pages.length + 1
@@ -627,7 +652,7 @@ export function Review({
     >
       <Row>
         <Txt muted size={12}>
-          提交 {item.head.slice(0, 10)}
+          {commit ? "单次提交" : "提交"} {(commit ?? item.head).slice(0, 10)}
         </Txt>
         <Action label="自动换行" active={wrap} onPress={() => setWrap(!wrap)} />
       </Row>
@@ -645,6 +670,7 @@ export function Review({
       >
         {shown.map((file, i) => (
           <FileBlock
+            commit={commit}
             key={file.path}
             near={i >= reading.range.first && i < reading.range.end}
             layout={(_y, height) => reading.measure(file.path, height)}
@@ -694,154 +720,163 @@ export function Review({
         </>
       )}
       {!all.length && files.data && <Txt muted>没有变更文件</Txt>}
-      {stale && <Txt>PR 已更新。请核对原草稿并按新差异重新定位。</Txt>}
-      {draft.notes.map((n, i) => (
-        <View key={i}>
-          <Txt muted>
-            {n.path} · {n.line ? "新行 " + n.line : "旧行 " + n.old}
-          </Txt>
-          <ForgeMarkdown>{n.body}</ForgeMarkdown>
-          {stale && n.revision !== item.head && (
+      {!commit && (
+        <>
+          {stale && <Txt>PR 已更新。请核对原草稿并按新差异重新定位。</Txt>}
+          {draft.notes.map((n, i) => (
+            <View key={i}>
+              <Txt muted>
+                {n.path} · {n.line ? "新行 " + n.line : "旧行 " + n.old}
+              </Txt>
+              <ForgeMarkdown>{n.body}</ForgeMarkdown>
+              {stale && n.revision !== item.head && (
+                <Button
+                  label={
+                    relocate === i ? "请选择目标文件和行" : "重新定位此行评"
+                  }
+                  onPress={() => setRelocate(i)}
+                />
+              )}
+              <Row>
+                <Button
+                  label="编辑"
+                  onPress={() => setEdit({ index: i, note: n })}
+                />
+                <Button
+                  label="移除"
+                  onPress={() =>
+                    save({
+                      ...draft,
+                      notes: draft.notes.filter((_, j) => i !== j),
+                    })
+                  }
+                />
+              </Row>
+            </View>
+          ))}
+          {stale && draft.notes.every((n) => n.revision === item.head) && (
             <Button
-              label={relocate === i ? "请选择目标文件和行" : "重新定位此行评"}
-              onPress={() => setRelocate(i)}
+              label="使用最新提交"
+              onPress={() => save({ ...draft, head: item.head })}
             />
           )}
-          <Row>
-            <Button
-              label="编辑"
-              onPress={() => setEdit({ index: i, note: n })}
-            />
-            <Button
-              label="移除"
-              onPress={() =>
-                save({ ...draft, notes: draft.notes.filter((_, j) => i !== j) })
-              }
-            />
-          </Row>
-        </View>
-      ))}
-      {stale && draft.notes.every((n) => n.revision === item.head) && (
-        <Button
-          label="使用最新提交"
-          onPress={() => save({ ...draft, head: item.head })}
-        />
-      )}
-      <Button
-        label={"提交审查 · " + draft.notes.length + " 条行评"}
-        disabled={!canWrite || stale || busy}
-        onPress={() => formSet(true)}
-      />
-      <Modal
-        title="行评草稿"
-        open={!!edit}
-        onOpenChange={(v) => {
-          if (!v) setEdit(null);
-        }}
-      >
-        <Modal.Content>
-          <Palette.Provider value={c}>
-            {edit && (
-              <>
+          <Button
+            label={"提交审查 · " + draft.notes.length + " 条行评"}
+            disabled={!canWrite || stale || busy}
+            onPress={() => formSet(true)}
+          />
+          <Modal
+            title="行评草稿"
+            open={!!edit}
+            onOpenChange={(v) => {
+              if (!v) setEdit(null);
+            }}
+          >
+            <Modal.Content>
+              <Palette.Provider value={c}>
+                {edit && (
+                  <>
+                    <Txt>
+                      {edit.note.path} · {edit.note.line || edit.note.old}
+                    </Txt>
+                    <Field
+                      multiline
+                      value={edit.note.body}
+                      onChangeText={(body) =>
+                        setEdit({ ...edit, note: { ...edit.note, body } })
+                      }
+                    />
+                    <Button
+                      label="保存草稿"
+                      disabled={!edit.note.body.trim()}
+                      onPress={() => {
+                        const notes = draft.notes.slice();
+                        if (edit.index < 0) notes.push(edit.note);
+                        else notes[edit.index] = edit.note;
+                        save({
+                          ...draft,
+                          head: notes.every((n) => n.revision === item.head)
+                            ? item.head
+                            : draft.head || item.head,
+                          notes,
+                        });
+                        setRelocate(-1);
+                        setEdit(null);
+                      }}
+                    />
+                  </>
+                )}
+              </Palette.Provider>
+            </Modal.Content>
+          </Modal>
+          <Modal title="提交审查" open={form} onOpenChange={formSet}>
+            <Modal.Content>
+              <Palette.Provider value={c}>
                 <Txt>
-                  {edit.note.path} · {edit.note.line || edit.note.old}
+                  {item.title} #{item.n}
                 </Txt>
+                {draft.notes.map((n, i) => (
+                  <Txt key={i}>
+                    {n.path}:{n.line || n.old} · {n.body}
+                  </Txt>
+                ))}
+                <Row>
+                  {(["COMMENT", "APPROVED", "REQUEST_CHANGES"] as const).map(
+                    (v, i) => (
+                      <Button
+                        key={v}
+                        label={["评论", "批准", "要求修改"][i]}
+                        disabled={self && v !== "COMMENT"}
+                        active={draft.verdict === v}
+                        onPress={() =>
+                          save({
+                            ...draft,
+                            head: draft.head || item.head,
+                            verdict: v,
+                          })
+                        }
+                      />
+                    ),
+                  )}
+                </Row>
                 <Field
                   multiline
-                  value={edit.note.body}
-                  onChangeText={(body) =>
-                    setEdit({ ...edit, note: { ...edit.note, body } })
+                  value={draft.summary}
+                  placeholder="审查摘要"
+                  onChangeText={(summary) =>
+                    save({ ...draft, head: draft.head || item.head, summary })
                   }
                 />
                 <Button
-                  label="保存草稿"
-                  disabled={!edit.note.body.trim()}
-                  onPress={() => {
-                    const notes = draft.notes.slice();
-                    if (edit.index < 0) notes.push(edit.note);
-                    else notes[edit.index] = edit.note;
-                    save({
-                      ...draft,
-                      head: notes.every((n) => n.revision === item.head)
-                        ? item.head
-                        : draft.head || item.head,
-                      notes,
-                    });
-                    setRelocate(-1);
-                    setEdit(null);
-                  }}
-                />
-              </>
-            )}
-          </Palette.Provider>
-        </Modal.Content>
-      </Modal>
-      <Modal title="提交审查" open={form} onOpenChange={formSet}>
-        <Modal.Content>
-          <Palette.Provider value={c}>
-            <Txt>
-              {item.title} #{item.n}
-            </Txt>
-            {draft.notes.map((n, i) => (
-              <Txt key={i}>
-                {n.path}:{n.line || n.old} · {n.body}
-              </Txt>
-            ))}
-            <Row>
-              {(["COMMENT", "APPROVED", "REQUEST_CHANGES"] as const).map(
-                (v, i) => (
-                  <Button
-                    key={v}
-                    label={["评论", "批准", "要求修改"][i]}
-                    disabled={self && v !== "COMMENT"}
-                    active={draft.verdict === v}
-                    onPress={() =>
-                      save({
-                        ...draft,
+                  label="提交到远端"
+                  disabled={
+                    busy ||
+                    stale ||
+                    (!draft.summary.trim() &&
+                      !draft.notes.length &&
+                      draft.verdict !== "APPROVED")
+                  }
+                  onPress={() =>
+                    submit(
+                      {
+                        op: "review",
                         head: draft.head || item.head,
-                        verdict: v,
-                      })
-                    }
-                  />
-                ),
-              )}
-            </Row>
-            <Field
-              multiline
-              value={draft.summary}
-              placeholder="审查摘要"
-              onChangeText={(summary) =>
-                save({ ...draft, head: draft.head || item.head, summary })
-              }
-            />
-            <Button
-              label="提交到远端"
-              disabled={
-                busy ||
-                stale ||
-                (!draft.summary.trim() &&
-                  !draft.notes.length &&
-                  draft.verdict !== "APPROVED")
-              }
-              onPress={() =>
-                submit(
-                  {
-                    op: "review",
-                    head: draft.head || item.head,
-                    notes: draft.notes,
-                    summary: draft.summary,
-                    verdict: draft.verdict,
-                  },
-                  () => {
-                    reset();
-                    formSet(false);
-                  },
-                )
-              }
-            />
-          </Palette.Provider>
-        </Modal.Content>
-      </Modal>
+                        notes: draft.notes,
+                        summary: draft.summary,
+                        verdict: draft.verdict,
+                      },
+                      () => {
+                        reset();
+                        formSet(false);
+                      },
+                    )
+                  }
+                />
+              </Palette.Provider>
+            </Modal.Content>
+          </Modal>
+        </>
+      )}
     </View>
   );
 }

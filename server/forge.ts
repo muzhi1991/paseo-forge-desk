@@ -129,21 +129,50 @@ function unquoteGitPath(value: string) {
     )
     .replace(/\\(["\\])/g, "$1");
 }
-function indexDiff(raw: string) {
+function indexDiff(raw: string, listFiles = false) {
   const paths = new Map<string, string>(),
     headers = new Map<string, string>();
+  const files: {
+    path: string;
+    previous: string;
+    added: number;
+    deleted: number;
+  }[] = [];
   for (const block of raw.split(/^diff --git /m).slice(1)) {
     const hunk = block.indexOf("\n@@ ");
     const header = block.slice(0, hunk < 0 ? block.length : hunk).split("\n");
     headers.set(header[0], block);
-    const to = header.find((line) => line.startsWith("+++ "));
-    const from = header.find((line) => line.startsWith("--- "));
-    const name = to && unquoteGitPath(to.slice(4));
-    if (name?.startsWith("b/")) paths.set(name.slice(2), block);
-    else if (name === "/dev/null" && from)
-      paths.set(unquoteGitPath(from.slice(4)).slice(2), block);
+    const field = (prefix: string) =>
+      unquoteGitPath(
+        header.find((line) => line.startsWith(prefix))?.slice(prefix.length) ??
+          "",
+      );
+    const to = field("+++ "),
+      from = field("--- ");
+    const previous = field("rename from ") || field("copy from ");
+    // Binary, empty and mode-only changes can have only a diff --git header.
+    const same = /^a\/(.+) b\/\1$/.exec(header[0]);
+    const quoted = /"b\/(?:[^"\\]|\\.)*"$/.exec(header[0]);
+    const path =
+      field("rename to ") ||
+      field("copy to ") ||
+      (to.startsWith("b/")
+        ? to.slice(2)
+        : from.startsWith("a/")
+          ? from.slice(2)
+          : (same?.[1] ?? (quoted ? unquoteGitPath(quoted[0]).slice(2) : "")));
+    if (!path) continue;
+    paths.set(path, block);
+    if (!listFiles) continue;
+    const content = hunk < 0 ? "" : block.slice(hunk);
+    files.push({
+      path,
+      previous,
+      added: content.match(/^\+/gm)?.length ?? 0,
+      deleted: content.match(/^-/gm)?.length ?? 0,
+    });
   }
-  return { paths, headers };
+  return { paths, headers, files };
 }
 export function filePatch(
   source: string | ReturnType<typeof indexDiff>,
@@ -554,7 +583,33 @@ export class Forge {
       })),
     };
   }
-  async files(n: number, page: number) {
+  private async commitDiff(commit: string) {
+    const key = JSON.stringify([
+      this.c.id,
+      this.c.url,
+      this.root,
+      "commit",
+      commit,
+      this.c.tokenEnv ? process.env[this.c.tokenEnv] : this.c.token,
+    ]);
+    if (cachedDiff?.key === key && Date.now() < cachedDiff.until)
+      return cachedDiff.index;
+    const raw = await this.call(
+      this.root + "/git/commits/" + commit + ".diff",
+      "GET",
+      undefined,
+      true,
+    );
+    const index = indexDiff(raw, true);
+    cachedDiff = { key, index, until: Date.now() + 30000 };
+    return index;
+  }
+  async files(n: number, page: number, commit?: string) {
+    if (commit)
+      return (await this.commitDiff(commit)).files.slice(
+        (page - 1) * 30,
+        page * 30,
+      );
     return (await this.req("/pulls/" + n + "/files?limit=30&page=" + page)).map(
       (o: Obj) => ({
         path: o.filename,
@@ -568,7 +623,14 @@ export class Forge {
     if ((await this.item(n, "pull")).head !== head)
       throw Error("PR 已有新提交，请刷新差异并重新定位行评。");
   }
-  async diff(n: number, path: string, previous: string, head: string) {
+  async diff(
+    n: number,
+    path: string,
+    previous: string,
+    head: string,
+    commit?: string,
+  ) {
+    if (commit) return filePatch(await this.commitDiff(commit), path, previous);
     await this.checkHead(n, head);
     const key = JSON.stringify([this.c.id, this.c.url, this.root, n, head]);
     if (cachedDiff?.key === key && Date.now() < cachedDiff.until)
@@ -589,17 +651,18 @@ export class Forge {
     head: string,
     start: number,
     count: number,
+    commit?: string,
   ) {
     const parts = path.split("/");
     if (parts.some((s) => !s || s === "." || s === ".."))
       throw Error("无效的文件路径。");
-    await this.checkHead(n, head);
+    if (!commit) await this.checkHead(n, head);
     const raw: string = await this.call(
       this.root +
         "/raw/" +
         parts.map(encodeURIComponent).join("/") +
         "?ref=" +
-        encodeURIComponent(head),
+        encodeURIComponent(commit ?? head),
       "GET",
       undefined,
       true,
