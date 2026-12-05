@@ -1,3 +1,4 @@
+import type { ReadingMark, ReadingNavigation } from "./useReadingWindow";
 import { timelinePageSize } from "../shared/timeline";
 import {
   ThreadNavigation,
@@ -37,8 +38,8 @@ import {
   cacheKey,
   readCache,
 } from "./ui";
-import { Review, type ReviewNavigation } from "./review";
-import { Discussion, type TimelineNavigation } from "./discussion";
+import { Review } from "./review";
+import { Discussion } from "./discussion";
 const fileSelection = z.object({ page: z.number(), path: z.string() });
 const initialFile = { page: 1, path: "" };
 const historyEntry = z.object({
@@ -47,6 +48,7 @@ const historyEntry = z.object({
   kind: z.enum(["issue", "pull"]),
   view: z.enum(["discussion", "files"]),
   offset: z.number(),
+  mark: z.object({ key: z.string(), within: z.number() }).optional(),
   focusedComment: z.number().optional(),
 });
 const historyLimit = 50;
@@ -197,6 +199,7 @@ export function Panel(props: PluginWorkspacePanelProps) {
                 connection: selected.connection,
                 repo: selected.repo,
               }}
+              tabId={props.tab.id}
               picker={picker}
               wide={width >= 700}
               width={width}
@@ -211,6 +214,7 @@ export function Panel(props: PluginWorkspacePanelProps) {
 }
 type Prefs = z.infer<typeof persisted>;
 function Desk({
+  tabId,
   picker,
   target,
   wide,
@@ -218,6 +222,7 @@ function Desk({
   prefs,
   save,
 }: {
+  tabId: string;
   picker: React.ReactNode;
   target: api.Target;
   wide: boolean;
@@ -358,7 +363,8 @@ function Desk({
   const refresh = () => qc.invalidateQueries({ queryKey: key, type: "active" });
   const detailHeight = useRef(0);
   const offset = useRef(0),
-    restore = useRef<number | null>(null);
+    restore = useRef<number | null>(null),
+    restoreMark = useRef<ReadingMark | null>(null);
   function openItem(
     n: number,
     kind: api.Item["kind"],
@@ -376,11 +382,13 @@ function Desk({
         view,
         ...(view === "files" ? { file } : {}),
         offset: restore.current ?? offset.current,
+        mark: restoreMark.current ?? readingNav.current?.mark() ?? undefined,
       };
       setHistory((previous) => [...previous.slice(1 - historyLimit), entry]);
     }
     if (!samePage) choose(n, kind);
     restore.current = null;
+    restoreMark.current = null;
     setView(nextView);
     if (commentId) {
       const inTimeline =
@@ -412,6 +420,7 @@ function Desk({
     setFile(initialFile);
     offset.current = 0;
     restore.current = null;
+    restoreMark.current = null;
     select({ n, kind });
     setView("discussion");
   }
@@ -442,15 +451,44 @@ function Desk({
   );
   const detailScroll = replyViewport.scroll;
   const readingNavigation = useRef<ThreadNavigationHandle>(null);
-  const reviewNav = useRef<ReviewNavigation>(null);
-  const timelineNav = useRef<TimelineNavigation>(null);
+  const readingNav = useRef<ReadingNavigation>(null);
+  function adjustScroll(delta: number) {
+    if (
+      replyViewport.isFocused ||
+      restore.current !== null ||
+      restoreMark.current
+    )
+      return;
+    lastInput.current = { direction: 0, at: 0 };
+    const y = Math.max(0, offset.current + delta);
+    offset.current = y;
+    detailScroll.current?.scrollTo({ y, animated: false });
+  }
+  function recover(
+    offsetFor: (key: string) => number | undefined,
+    settled: boolean,
+  ) {
+    const mark = restoreMark.current;
+    if (!mark) return false;
+    const start = offsetFor(mark.key);
+    if (start === undefined && !settled) return true;
+    const y =
+      start === undefined
+        ? (restore.current ?? 0)
+        : Math.max(0, start + mark.within);
+    restoreMark.current = null;
+    restore.current = null;
+    offset.current = y;
+    detailScroll.current?.scrollTo({ y, animated: false });
+    return true;
+  }
   const touchY = useRef<number | null>(null);
   const lastInput = useRef({ direction: 0, at: 0 });
   function intent(delta: number) {
     if (Math.abs(delta) < 2) return;
     const direction = Math.sign(delta);
     lastInput.current = { direction, at: Date.now() };
-    timelineNav.current?.viewport(
+    readingNav.current?.viewport(
       offset.current,
       detailHeight.current,
       direction,
@@ -505,7 +543,7 @@ function Desk({
     const current = () => token === jumpToken.current;
     setJumping(true);
     try {
-      await timelineNav.current?.loadToEnd(current);
+      await readingNav.current?.loadToEnd?.(current);
       if (current())
         requestAnimationFrame(() => {
           if (current()) detailScroll.current?.scrollToEnd({ animated: true });
@@ -527,11 +565,13 @@ function Desk({
         ? { id: prev.focusedComment, focused: true }
         : null;
       setCommentAnchor(previousAnchor);
+      restoreMark.current = prev.mark ?? null;
       if (prev.n === selected?.n && prev.view === view) {
         restore.current =
           !!commentAnchor?.focused !== !!previousAnchor?.focused
             ? prev.offset
             : null;
+        readingNav.current?.viewport(prev.offset, detailHeight.current);
         detailScroll.current?.scrollTo({ y: prev.offset, animated: false });
         return;
       }
@@ -543,8 +583,16 @@ function Desk({
       const warm =
         qc.getQueryData([...key, "detail", prev.n]) &&
         (prev.view !== "discussion" ||
+          (prev.focusedComment &&
+            qc.getQueryData([
+              ...key,
+              "comment",
+              prev.n,
+              prev.focusedComment,
+            ])) ||
           qc.getQueryData([...key, "timeline", prev.n, timelinePageSize]));
       restore.current = warm ? prev.offset : null;
+      restoreMark.current = warm ? (prev.mark ?? null) : null;
       return;
     }
     goHome();
@@ -963,9 +1011,8 @@ function Desk({
                 }}
                 onScroll={(e) => {
                   offset.current = Math.max(0, e.nativeEvent.contentOffset.y);
-                  reviewNav.current?.viewport();
                   const input = lastInput.current;
-                  timelineNav.current?.viewport(
+                  readingNav.current?.viewport(
                     offset.current,
                     detailHeight.current,
                     Date.now() - input.at < 250 ? input.direction : 0,
@@ -974,11 +1021,13 @@ function Desk({
                 }}
                 onScrollBeginDrag={() => {
                   restore.current = null;
+                  restoreMark.current = null;
                   if (!commentAnchor?.focused) setCommentAnchor(null);
                 }}
                 onContentSizeChange={(_w, h) => {
                   const y = restore.current;
                   if (
+                    !restoreMark.current &&
                     y !== null &&
                     item &&
                     who.data &&
@@ -989,13 +1038,13 @@ function Desk({
                       animated: false,
                     });
                     restore.current = null;
+                    restoreMark.current = null;
                   }
                 }}
                 scrollEventThrottle={80}
                 onLayout={(e) => {
                   detailHeight.current = e.nativeEvent.layout.height;
-                  reviewNav.current?.viewport();
-                  timelineNav.current?.viewport(
+                  readingNav.current?.viewport(
                     offset.current,
                     detailHeight.current,
                   );
@@ -1104,7 +1153,9 @@ function Desk({
                     {view === "files" ? (
                       <Review
                         key={item.head}
-                        navigationRef={reviewNav}
+                        navigationRef={readingNav}
+                        adjustScroll={adjustScroll}
+                        recover={recover}
                         viewportInfo={() => ({
                           y: offset.current,
                           height: detailHeight.current,
@@ -1135,10 +1186,8 @@ function Desk({
                       />
                     ) : (
                       <>
-                        {!commentAnchor?.focused && (
-                          <ForgeMarkdown>{item.body}</ForgeMarkdown>
-                        )}
                         <Discussion
+                          tabId={tabId}
                           showTimeline={(id) =>
                             setCommentAnchor(id ? { id, focused: false } : null)
                           }
@@ -1146,14 +1195,9 @@ function Desk({
                             y: offset.current,
                             height: detailHeight.current,
                           })}
-                          adjustScroll={(delta) => {
-                            const y = Math.max(0, offset.current + delta);
-                            offset.current = y;
-                            detailScroll.current?.scrollTo({
-                              y,
-                              animated: false,
-                            });
-                          }}
+                          adjustScroll={adjustScroll}
+                          recover={recover}
+                          restoring={!!restoreMark.current}
                           anchor={commentAnchor}
                           scrollToComment={(y) =>
                             detailScroll.current?.scrollTo({
@@ -1161,7 +1205,7 @@ function Desk({
                               animated: false,
                             })
                           }
-                          navigationRef={timelineNav}
+                          navigationRef={readingNav}
                           onReplyFocus={replyViewport.focusReply}
                           onReplyBlur={replyViewport.blurReply}
                           target={target}

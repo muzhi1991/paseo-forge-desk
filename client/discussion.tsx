@@ -1,3 +1,5 @@
+import { ReadingBlock } from "./ReadingBlock";
+import { useReadingWindow, type ReadingNavigation } from "./useReadingWindow";
 import { useTimelineSide } from "./useTimelineSide";
 import { groupActivity, timelinePageSize } from "../shared/timeline";
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
@@ -6,7 +8,6 @@ import { Action, uncertainWrite } from "./ui";
 import React, {
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,15 +40,14 @@ const labels: Record<string, [string, string]> = {
   review_request: ["User", "请求审查"],
   merge_pull: ["GitMerge", "合并了 PR"],
 };
-export type TimelineNavigation = {
-  viewport: (y: number, height: number, direction?: number) => void;
-  loadToEnd: (stillCurrent: () => boolean) => Promise<void>;
-};
 export function Discussion({
+  tabId,
   anchor,
   scrollToComment,
   viewportInfo,
   adjustScroll,
+  recover,
+  restoring,
   showTimeline,
   navigationRef,
   onReplyFocus,
@@ -59,14 +59,20 @@ export function Discussion({
   save,
   onOpen,
 }: {
+  tabId: string;
   target: api.Target;
   item: api.Item;
   anchor: { id: number; focused: boolean } | null;
   showTimeline: (id?: number) => void;
   scrollToComment: (y: number) => void;
   viewportInfo: () => { y: number; height: number };
+  restoring: boolean;
+  recover: (
+    offset: (key: string) => number | undefined,
+    settled: boolean,
+  ) => boolean;
   adjustScroll: (delta: number) => void;
-  navigationRef: React.Ref<TimelineNavigation>;
+  navigationRef: React.Ref<ReadingNavigation>;
   onReplyFocus: () => void;
   onReplyBlur: () => void;
   who: Who;
@@ -81,11 +87,30 @@ export function Discussion({
     read = useRpc(api.timeline),
     readComment = useRpc(api.comment),
     write = useRpc(api.mutate);
+  // The host can remount a panel at a layout breakpoint. Keep the active edit
+  // (including local attachments) in tab-scoped memory until save or cancel.
+  type InlineEdit = {
+    id: string;
+    updated: string;
+    body: string;
+    files: Attachment[];
+  };
+  const editKey = [
+    "forge-desk-inline-edit",
+    tabId,
+    ...cacheKey(target),
+    item.n,
+  ];
+  const { data: edit } = useQuery<InlineEdit | null>({
+    queryKey: editKey,
+    enabled: false,
+    initialData: null,
+    gcTime: 300000,
+  });
+  const setEdit = (next: InlineEdit | null) =>
+    query.setQueryData(editKey, next);
   const [menu, setMenu] = useState<api.Event | null>(null),
-    [edit, setEdit] = useState<api.Event | null>(null),
-    [editText, setEditText] = useState(""),
     [files, setFiles] = useState<Attachment[]>([]),
-    [editFiles, setEditFiles] = useState<Attachment[]>([]),
     [focusRequest, setFocusRequest] = useState<{ value: string }>();
   const [pending, confirm] = useState<"delete" | "state" | "reference" | null>(
       null,
@@ -106,6 +131,15 @@ export function Discussion({
     before: boolean;
     after: boolean;
   }>({ id: 0, before: false, after: false });
+  useEffect(() => {
+    if (!restoring || !focusedId) return;
+    const key = [...cacheKey(target), "timeline-anchor", item.n, focusedId];
+    setSides({
+      id: focusedId,
+      before: !!query.getQueryData([...key, -1]),
+      after: !!query.getQueryData([...key, 1]),
+    });
+  }, [restoring, focusedId]);
   const beforeActive = !!focusedId && sides.id === focusedId && sides.before;
   const afterActive = !!focusedId && sides.id === focusedId && sides.after;
   const before = useTimelineSide(target, item.n, focusedId, -1, beforeActive);
@@ -127,7 +161,11 @@ export function Discussion({
           : undefined,
     });
   useImperativeHandle(navigationRef, () => ({
-    viewport: requestEdge,
+    mark: reading.mark,
+    viewport: (y, height, direction) => {
+      reading.check();
+      requestEdge(y, height, direction);
+    },
     async loadToEnd(stillCurrent) {
       let result = q;
       if (!result.data)
@@ -187,46 +225,71 @@ export function Discussion({
     after.data,
   ]);
   const groups = useMemo(() => groupActivity(visible), [visible]);
-  const firstRow = visible[0]?.id;
+  const rootY = useRef<number | null>(null),
+    listY = useRef<number | null>(null);
   const naturalHeight = useRef(0);
   const [readingSpace, setReadingSpace] = useState(0);
-  const prepend = useRef<{ id: string; y: number; cid: number } | null>(null),
-    positions = useRef(new Map<string, number>());
-  const rootNode = useRef<View>(null),
-    nodes = useRef(new Map<string, View>());
-  function keepNode(id: string, node: View | null) {
-    if (node && focusedId) nodes.current.set(id, node);
-    else nodes.current.delete(id);
-  }
-  // RN Web may report size changes without a layout callback when an
-  // unchanged row only moves. Measure that row after a prepend commits.
-  useLayoutEffect(() => {
-    if (!beforeActive || !before.data || !prepend.current) return;
-    const frame = requestAnimationFrame(() => {
-      const pending = prepend.current,
-        root = rootNode.current;
-      if (!pending || !root || pending.cid !== focusedId) return;
-      nodes.current.get(pending.id)?.measureLayout(root, (_x, y) => {
-        if (prepend.current !== pending) return;
-        prepend.current = null;
-        adjustScroll(y - pending.y);
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [beforeActive, before.data]);
-  function record(e: api.Event, y: number) {
-    if (!focusedId) return;
-    positions.current.set(e.id, y);
-    const pending = prepend.current;
-    if (pending?.id === e.id && pending.cid === focusedId && y !== pending.y) {
-      prepend.current = null;
-      adjustScroll(y - pending.y);
+  const includeBody =
+    !focusedId || !!(beforeActive && before.data && !before.hasNextPage);
+  type Block = { key: string; event?: api.Event; group?: api.Event[] };
+  const blocks = useMemo(() => {
+    const result: Block[] = includeBody ? [{ key: "description" }] : [];
+    for (const group of groups) {
+      if (group.length >= 3) {
+        result.push({ key: "group:" + group[0].id, group });
+        if (!group.some((e) => expanded.has("group:" + e.id))) {
+          const target = anchor && group.find((e) => e.commentId === anchor.id);
+          if (target) result.push({ key: target.id, event: target });
+          continue;
+        }
+      }
+      for (const event of group) result.push({ key: event.id, event });
     }
+    return result;
+  }, [groups, includeBody, expanded, anchor]);
+  const keys = useMemo(() => blocks.map((b) => b.key), [blocks]);
+  const reading = useReadingWindow(
+    keys,
+    10,
+    (key) => (key === "description" ? 160 : key.startsWith("group:") ? 40 : 96),
+    viewportInfo,
+    adjustScroll,
+    () => {
+      if (
+        recover(
+          reading.offset,
+          focusedId ? !!single.data && sides.id === focusedId : !!q.data,
+        )
+      )
+        handled.current = anchor;
+      else locate();
+      const { y, height } = viewportInfo();
+      requestEdge(y, height);
+    },
+  );
+  const [openedAssets, setOpenedAssets] = useState(new Set<number>());
+  const handled = useRef<typeof anchor>(null);
+  const [highlight, setHighlight] = useState<typeof anchor>(null);
+  const anchorKey = useMemo(
+    () => anchor && blocks.find((b) => b.event?.commentId === anchor.id)?.key,
+    [blocks, anchor],
+  );
+  function syncOrigin() {
+    if (rootY.current !== null && listY.current !== null)
+      reading.setOrigin(rootY.current + listY.current);
   }
   function requestEdge(y: number, height: number, direction = 0) {
     const start = rootY.current;
     if (start === null || height <= 0) return;
-    if (!focusedId && y + height >= start && !entered) setEntered(true);
+    if (
+      !focusedId &&
+      endY.current !== null &&
+      y + height >=
+        (reading.offset("description") ?? start) +
+          (includeBody ? reading.height("description") : 0) &&
+      !entered
+    )
+      setEntered(true);
     if (!direction || Date.now() - lastGesture.current < 350) return;
     if (
       direction < 0 &&
@@ -242,12 +305,7 @@ export function Discussion({
       setReadingSpace((space) =>
         Math.max(space, height - start - naturalHeight.current + 4),
       );
-      if (firstRow && positions.current.has(firstRow))
-        prepend.current = {
-          cid: focusedId,
-          id: firstRow,
-          y: positions.current.get(firstRow)!,
-        };
+      reading.holdFirst();
       if (beforeActive) void before.fetchNextPage({ cancelRefetch: false });
       else
         setSides((v) => ({
@@ -282,16 +340,12 @@ export function Discussion({
       }
     }
   }
-  const rootY = useRef<number | null>(null),
-    rowY = useMemo(() => new Map<number, number>(), [!!focusedId]);
-  const handled = useRef<typeof anchor>(null);
-  const [highlight, setHighlight] = useState<typeof anchor>(null);
   function locate() {
-    if (!anchor || handled.current === anchor || rootY.current === null) return;
-    const y = rowY.get(anchor.id);
-    if (y === undefined) return;
+    if (!anchor || handled.current === anchor || !anchorKey) return;
+    const y = reading.offset(anchorKey);
+    if (y === undefined || !reading.measured(anchorKey)) return;
     handled.current = anchor;
-    scrollToComment(rootY.current + y);
+    scrollToComment(y);
     setHighlight(anchor);
   }
   useEffect(() => {
@@ -423,9 +477,7 @@ export function Discussion({
       return (
         <View
           key={e.id}
-          ref={(v) => keepNode(e.id, v)}
           collapsable={false}
-          onLayout={(ev) => record(e, ev.nativeEvent.layout.y)}
           style={{
             borderLeftWidth: 2,
             borderColor: c.border,
@@ -495,17 +547,11 @@ export function Discussion({
         </View>
       );
     }
-    const own = edit?.id === e.id;
+    const own =
+      edit?.id === e.id && canWrite && (who.write || e.author === who.login);
     return (
       <View
         key={(focusedId ? "focused:" : "") + e.id}
-        ref={(v) => keepNode(e.id, v)}
-        collapsable={false}
-        onLayout={(ev) => {
-          record(e, ev.nativeEvent.layout.y);
-          rowY.set(e.commentId, ev.nativeEvent.layout.y);
-          if (e.commentId === anchor?.id) locate();
-        }}
         style={{
           borderWidth: 1,
           borderColor: highlight?.id === e.commentId ? c.accent : c.border,
@@ -573,9 +619,12 @@ export function Discussion({
                         label: "编辑",
                         icon: "Pencil",
                         run: () => {
-                          setEdit(e);
-                          setEditText(e.body);
-                          setEditFiles([]);
+                          setEdit({
+                            id: e.id,
+                            updated: e.updated,
+                            body: e.body,
+                            files: [],
+                          });
                         },
                       },
                       {
@@ -611,10 +660,24 @@ export function Discussion({
           {own ? (
             <Editor
               target={target}
-              value={editText}
-              set={setEditText}
-              files={editFiles}
-              setFiles={setEditFiles}
+              value={edit.body}
+              set={(body) =>
+                query.setQueryData<InlineEdit | null>(editKey, (prev) =>
+                  prev?.id === e.id ? { ...prev, body } : prev,
+                )
+              }
+              files={edit.files}
+              setFiles={(next) =>
+                query.setQueryData<InlineEdit | null>(editKey, (prev) =>
+                  prev?.id === e.id
+                    ? {
+                        ...prev,
+                        files:
+                          typeof next === "function" ? next(prev.files) : next,
+                      }
+                    : prev,
+                )
+              }
               editing
               busy={busy}
               onCancel={() => setEdit(null)}
@@ -623,14 +686,13 @@ export function Discussion({
                   await cmd({
                     op: "edit",
                     cid: e.commentId,
-                    updated: e.updated,
-                    body: editText,
+                    updated: edit.updated,
+                    body: edit.body,
                   });
                   setEdit(null);
-                  setEditFiles([]);
                   await finish({
                     id: e.commentId,
-                    remaining: editFiles,
+                    remaining: edit.files,
                   });
                 })
               }
@@ -653,6 +715,14 @@ export function Discussion({
                 <Assets
                   target={target}
                   cid={e.commentId}
+                  show={openedAssets.has(e.commentId)}
+                  toggle={() =>
+                    setOpenedAssets((previous) => {
+                      const next = new Set(previous);
+                      if (!next.delete(e.commentId)) next.add(e.commentId);
+                      return next;
+                    })
+                  }
                   attachments={e.attachments}
                   open={open}
                 />
@@ -665,14 +735,13 @@ export function Discussion({
   }
   return (
     <View
-      ref={rootNode}
       collapsable={false}
       onLayout={(e) => {
         rootY.current = e.nativeEvent.layout.y;
         naturalHeight.current = e.nativeEvent.layout.height - readingSpace;
         const { y, height } = viewportInfo();
         requestEdge(y, height);
-        locate();
+        syncOrigin();
       }}
       style={{ gap: 10 }}
     >
@@ -706,58 +775,87 @@ export function Discussion({
           }
         />
       )}
-      {beforeActive && before.data && !before.hasNextPage && (
-        <ForgeMarkdown>{item.body}</ForgeMarkdown>
-      )}
-      {groups.flatMap((group) => {
-        const first = group[0],
-          fold = group.length >= 3,
-          openGroup = group.some((e) => expanded.has("group:" + e.id));
-        const toggleGroup = () =>
-          setExpanded((prev) => {
-            const next = new Set(prev);
-            for (const e of group) {
-              if (openGroup) next.delete("group:" + e.id);
-              else next.add("group:" + e.id);
-            }
-            return next;
-          });
-        const summary = fold ? (
-          <View
-            key={"group:" + first.id}
-            ref={(v) => keepNode(first.id, v)}
-            collapsable={false}
-            onLayout={(ev) => {
-              if (openGroup) return;
-              const y = ev.nativeEvent.layout.y;
-              for (const e of group) {
-                record(e, y);
-                if (e.commentId) rowY.set(e.commentId, y);
-              }
-              if (anchor && group.some((e) => e.commentId === anchor.id))
-                locate();
-            }}
-          >
-            <Action
-              icon={openGroup ? "ChevronDown" : "ChevronRight"}
-              label={
-                (openGroup ? "收起" : "展开") +
-                " " +
-                group.length +
-                (first.commentId ? " 条重复评论" : " 条时间线活动") +
-                " · " +
-                first.author
-              }
-              onPress={toggleGroup}
-            />
-          </View>
-        ) : null;
-        if (fold && !openGroup) return [summary];
-        return [summary, ...group.map(renderEntry)];
-      })}
+      <View
+        style={{ gap: 10 }}
+        onLayout={(e) => {
+          listY.current = e.nativeEvent.layout.y;
+          syncOrigin();
+        }}
+      >
+        {blocks.map((block, i) => {
+          const { key, event, group } = block;
+          const near = i >= reading.range.first && i < reading.range.end;
+          const mounted =
+            near ||
+            (event && edit?.id === key) ||
+            (key === anchorKey &&
+              (handled.current !== anchor || highlight === anchor));
+          let content: React.ReactNode;
+          if (!mounted)
+            return (
+              <View
+                key={"spacer:" + key}
+                style={{ height: reading.height(key) }}
+              />
+            );
+          if (event) content = renderEntry(event);
+          else if (group) {
+            const first = group[0],
+              open = group.some((e) => expanded.has("group:" + e.id));
+            content = (
+              <Action
+                icon={open ? "ChevronDown" : "ChevronRight"}
+                label={
+                  (open ? "收起" : "展开") +
+                  " " +
+                  group.length +
+                  (first.commentId ? " 条重复评论" : " 条时间线活动") +
+                  " · " +
+                  first.author
+                }
+                onPress={() =>
+                  setExpanded((prev) => {
+                    const next = new Set(prev);
+                    for (const e of group) {
+                      if (open) next.delete("group:" + e.id);
+                      else next.add("group:" + e.id);
+                    }
+                    return next;
+                  })
+                }
+              />
+            );
+          } else
+            content = (
+              <CommentBody
+                body={item.body}
+                description
+                expanded={expanded.has(key)}
+                toggle={() =>
+                  setExpanded((prev) => {
+                    const next = new Set(prev);
+                    if (!next.delete(key)) next.add(key);
+                    return next;
+                  })
+                }
+              />
+            );
+          return (
+            <ReadingBlock
+              key={key}
+              id={key}
+              observe={reading.observe}
+              measure={reading.measure}
+            >
+              {content}
+            </ReadingBlock>
+          );
+        })}
+      </View>
       <View
         onLayout={(ev) => {
           endY.current = ev.nativeEvent.layout.y;
+          reading.check();
         }}
         style={{ height: 1 }}
       />
@@ -889,11 +987,13 @@ export function Discussion({
 }
 
 function CommentBody({
+  description = false,
   body,
   expanded,
   toggle,
 }: {
   body: string;
+  description?: boolean;
   expanded: boolean;
   toggle: () => void;
 }) {
@@ -911,7 +1011,15 @@ function CommentBody({
       {preview !== null && (
         <Action
           icon={expanded ? "ChevronUp" : "ChevronDown"}
-          label={expanded ? "收起评论" : "展开完整评论"}
+          label={
+            description
+              ? expanded
+                ? "收起描述"
+                : "展开完整描述"
+              : expanded
+                ? "收起评论"
+                : "展开完整评论"
+          }
           onPress={toggle}
         />
       )}
@@ -919,6 +1027,8 @@ function CommentBody({
   );
 }
 function Assets({
+  show,
+  toggle,
   target,
   cid,
   attachments,
@@ -926,11 +1036,12 @@ function Assets({
 }: {
   target: api.Target;
   cid: number;
+  show: boolean;
+  toggle: () => void;
   attachments?: api.CommentAttachment[];
   open: (url: string) => void;
 }) {
-  const read = useRpc(api.assets),
-    [show, setShow] = useState(false);
+  const read = useRpc(api.assets);
   const q = useQuery({
     ...readCache,
     queryKey: [...cacheKey(target), "assets", cid],
@@ -942,10 +1053,7 @@ function Assets({
   if (!files?.length) return null;
   return (
     <View>
-      <Button
-        label={show ? "收起附件" : "查看附件"}
-        onPress={() => setShow(!show)}
-      />
+      <Button label={show ? "收起附件" : "查看附件"} onPress={toggle} />
       {show && (
         <>
           {files.map((a) => (

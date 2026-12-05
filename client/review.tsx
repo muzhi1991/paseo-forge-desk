@@ -1,3 +1,4 @@
+import { useReadingWindow, type ReadingNavigation } from "./useReadingWindow";
 import { ForgeMarkdown } from "./markdown";
 import React, {
   useEffect,
@@ -492,7 +493,6 @@ function FileBlock({
     </View>
   );
 }
-export type ReviewNavigation = { viewport: () => void };
 export function Review({
   target,
   item,
@@ -504,12 +504,19 @@ export function Review({
   submit,
   fileSelection,
   viewportInfo,
+  adjustScroll,
+  recover,
   navigationRef,
   setFileSelection,
   checkingHead,
 }: {
+  recover: (
+    offset: (key: string) => number | undefined,
+    settled: boolean,
+  ) => boolean;
+  adjustScroll: (delta: number) => void;
   viewportInfo: () => { y: number; height: number };
-  navigationRef: React.Ref<ReviewNavigation>;
+  navigationRef: React.Ref<ReadingNavigation>;
   checkingHead: boolean;
   fileSelection: { page: number; path: string };
   setFileSelection: (v: { page: number; path: string }) => void;
@@ -554,51 +561,33 @@ export function Review({
   const rootY = useRef(0),
     loaded = useRef(""),
     pending = useRef(false);
-  const positions = useRef(new Map<string, { y: number; height: number }>());
-  const [window, setWindow] = useState({ first: 0, end: 1 });
-  const frame = useRef<number | null>(null);
-  const latest = useRef(updateViewport);
-  latest.current = updateViewport;
-  function check() {
-    if (frame.current !== null) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null;
-      latest.current();
-    });
-  }
-  useEffect(
-    () => () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-    },
-    [],
+  const listY = useRef<number | null>(null);
+  const keys = useMemo(
+    () => all.slice(0, count).map((f) => f.path),
+    [all, count],
   );
+  const reading = useReadingWindow(
+    keys,
+    8,
+    () => 180,
+    viewportInfo,
+    adjustScroll,
+    updateViewport,
+  );
+  const check = reading.check;
   function updateViewport() {
+    recover(reading.offset, !!files.data && !!last);
     const { y, height } = viewportInfo();
-    if (!height) return;
-    const top = y - rootY.current - 320,
-      bottom = y - rootY.current + height + 320;
-    // File blocks stay in order. Find the visible range without measuring native
-    // views on each scroll. Unmeasured tail blocks wait for their layout event.
-    function bound(value: number, useEnd: boolean) {
-      let lo = 0,
-        hi = shown.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1,
-          rect = positions.current.get(shown[mid].path);
-        if (rect && rect.y + (useEnd ? rect.height : 0) < value) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo;
-    }
-    const first = bound(top, true),
-      end = bound(bottom, false);
-    setWindow((prev) =>
-      prev.first === first && prev.end === end ? prev : { first, end },
-    );
-
-    const tail = last && positions.current.get(last.path);
-    if (!tail || pending.current || files.error || files.isFetching) return;
-    const tailEnd = rootY.current + tail.y + tail.height;
+    const tail = last && reading.offset(last.path);
+    if (
+      tail === undefined ||
+      !last ||
+      pending.current ||
+      files.error ||
+      files.isFetching
+    )
+      return;
+    const tailEnd = tail + reading.height(last.path);
     if (tailEnd > y + height + 160) return;
     if (loaded.current !== last.path && tailEnd >= y - 320) return;
     if (count < all.length) {
@@ -616,7 +605,10 @@ export function Review({
       });
     }
   }
-  useImperativeHandle(navigationRef, () => ({ viewport: check }));
+  useImperativeHandle(navigationRef, () => ({
+    viewport: check,
+    mark: reading.mark,
+  }));
   useEffect(() => {
     check();
   }, [files.data, files.isFetching]);
@@ -628,7 +620,8 @@ export function Review({
       collapsable={false}
       onLayout={(e) => {
         rootY.current = e.nativeEvent.layout.y;
-        check();
+        if (listY.current !== null)
+          reading.setOrigin(rootY.current + listY.current);
       }}
       style={{ gap: 8 }}
     >
@@ -643,44 +636,49 @@ export function Review({
           旧行 / 新行 · 点差异行号添加行评
         </Txt>
       )}
-      {shown.map((file, i) => (
-        <FileBlock
-          key={file.path}
-          near={i >= window.first && i < window.end}
-          layout={(y, height) => {
-            positions.current.set(file.path, { y, height });
-            check();
-          }}
-          target={target}
-          item={item}
-          file={file}
-          wrap={wrap}
-          checkingHead={checkingHead}
-          ready={
-            i === shown.length - 1
-              ? () => {
-                  loaded.current = file.path;
-                  check();
-                }
-              : undefined
-          }
-          comment={
-            canWrite && (!stale || relocate >= 0)
-              ? (old, line) =>
-                  setEdit({
-                    index: relocate,
-                    note: {
-                      path: file.path,
-                      old,
-                      line,
-                      body: relocate >= 0 ? draft.notes[relocate].body : "",
-                      revision: item.head,
-                    },
-                  })
-              : undefined
-          }
-        />
-      ))}
+      <View
+        style={{ gap: 8 }}
+        onLayout={(e) => {
+          listY.current = e.nativeEvent.layout.y;
+          reading.setOrigin(rootY.current + listY.current);
+        }}
+      >
+        {shown.map((file, i) => (
+          <FileBlock
+            key={file.path}
+            near={i >= reading.range.first && i < reading.range.end}
+            layout={(_y, height) => reading.measure(file.path, height)}
+            target={target}
+            item={item}
+            file={file}
+            wrap={wrap}
+            checkingHead={checkingHead}
+            ready={
+              i === shown.length - 1
+                ? () => {
+                    loaded.current = file.path;
+                    check();
+                  }
+                : undefined
+            }
+            comment={
+              canWrite && (!stale || relocate >= 0)
+                ? (old, line) =>
+                    setEdit({
+                      index: relocate,
+                      note: {
+                        path: file.path,
+                        old,
+                        line,
+                        body: relocate >= 0 ? draft.notes[relocate].body : "",
+                        revision: item.head,
+                      },
+                    })
+                : undefined
+            }
+          />
+        ))}
+      </View>
       {files.isFetching && <Txt muted>读取文件…</Txt>}
       {files.error && (
         <>
