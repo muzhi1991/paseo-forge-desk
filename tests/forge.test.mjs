@@ -293,3 +293,22 @@ test("timeline folds preserve individual entries and require consecutive matches
     [2, 1, 1, 1],
   );
 });
+
+test("commit references use the source repository, display a short SHA and retain the full permalink", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const f = new Forge({ ...conn, token: "dummy" }, "team/project");
+  const sha = "a".repeat(40),
+    path = "/git/other/repo/commit/" + sha;
+  const rows = [
+    "<a href='" + path + "'>Fix A &amp; B</a>",
+    "",
+    "<a href='https://elsewhere.example" + path + "'>untrusted</a>",
+  ].map((body, id) => ({ type: "commit_ref", id, body, ref_commit_sha: sha }));
+  t.mock.method(globalThis, "fetch", async () => Response.json(rows));
+  const [source, plain, foreign] = await f.timeline(1, 1);
+  assert.equal(source.target, "aaaaaaaa · Fix A & B");
+  assert.equal(source.targetUrl, "https://forge.example.org" + path);
+  assert.equal(plain.target, "aaaaaaaa");
+  assert.equal(plain.targetUrl, conn.url + "/team/project/commit/" + sha);
+  assert.equal(foreign.targetUrl, plain.targetUrl);
+});

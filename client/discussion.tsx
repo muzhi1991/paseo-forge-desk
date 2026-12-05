@@ -33,7 +33,7 @@ const labels: Record<string, [string, string]> = {
   issue_ref: ["Bookmark", "引用了此条目"],
   pull_ref: ["Bookmark", "引用了此条目"],
   comment_ref: ["Bookmark", "引用了此评论"],
-  commit_ref: ["Bookmark", "从提交引用了此条目"],
+  commit_ref: ["GitCommit", "从提交引用了此条目"],
   review: ["GitPullRequest", "提交了审查"],
   pull_push: ["GitCommit", "推送了提交"],
   review_request: ["User", "请求审查"],
@@ -453,7 +453,21 @@ export function Discussion({
               {action} · {new Date(e.at).toLocaleString()}
             </Txt>
           </Row>
-          {e.targetUrl ? (
+          {e.type === "commit_ref" && e.targetUrl ? (
+            <Text
+              accessibilityRole="link"
+              accessibilityLabel={"查看提交 " + e.target}
+              onPress={() => open(e.targetUrl)}
+              style={{
+                color: c.accent,
+                fontSize: 14,
+                lineHeight: 21,
+                paddingVertical: 4,
+              }}
+            >
+              {e.target} ↗
+            </Text>
+          ) : e.targetUrl ? (
             <Button
               label={e.target || "查看引用来源"}
               onPress={() => void open(e.targetUrl)}

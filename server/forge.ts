@@ -7,6 +7,46 @@ type Obj = Record<string, any>;
 const num = (v: unknown) => Number(v) || 0;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const login = (v: Obj | undefined) => str(v?.login) || str(v?.username);
+// Forgejo/Gitea put the originating repository and commit subject in a
+// generated anchor in the timeline body. Treat its content as plain text.
+function commitReference(row: Obj, repoUrl: string) {
+  const sha = str(row.ref_commit_sha);
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha)) return {};
+  const short = sha.slice(0, 8),
+    fallback = { target: short, targetUrl: repoUrl + "/commit/" + sha };
+  const anchor =
+    /<a\b[^>]*?\shref\s*=\s*(["'])([^"']+)\1[^>]*>([\s\S]*?)<\/a>/i.exec(
+      str(row.body),
+    );
+  if (!anchor) return fallback;
+  try {
+    const url = new URL(anchor[2], repoUrl + "/");
+    if (
+      url.origin !== new URL(repoUrl).origin ||
+      url.username ||
+      url.password ||
+      !url.pathname.toLowerCase().endsWith("/commit/" + sha.toLowerCase())
+    )
+      return fallback;
+    const subject = anchor[3]
+      .replace(/<[^>]+>/g, "")
+      .replace(
+        /&(amp|lt|gt|quot|#39|#34);/g,
+        (_, s: string) =>
+          ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#34": '"' })[
+            s
+          ]!,
+      )
+      .trim()
+      .split(/\r?\n/)[0];
+    return {
+      target: subject && subject !== sha ? short + " · " + subject : short,
+      targetUrl: url.href,
+    };
+  } catch {
+    return fallback;
+  }
+}
 function mapAttachments(rows: Obj[]) {
   return rows.map((o) => ({
     id: o.id,
@@ -320,6 +360,12 @@ export class Forge {
         str(o.new_title) ||
         str(o.ref_commit_sha),
       targetUrl: str(o.ref_issue?.html_url),
+      ...(o.type === "commit_ref"
+        ? commitReference(
+            o,
+            this.c.url.replace(/\/+$/, "") + this.root.slice("/repos".length),
+          )
+        : {}),
       commentId: o.type === "comment" ? num(o.id) : 0,
       reviewId: num(o.review_id),
       updated: str(o.updated_at),
