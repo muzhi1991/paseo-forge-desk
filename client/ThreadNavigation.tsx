@@ -9,6 +9,8 @@ export function ThreadNavigation({
   navigationRef,
   backLabel,
   back,
+  home,
+  homeLabel,
   top,
   bottom,
   loading,
@@ -16,6 +18,8 @@ export function ThreadNavigation({
   navigationRef: React.Ref<ThreadNavigationHandle>;
   backLabel: string;
   back: () => void;
+  home?: () => void;
+  homeLabel: string;
   top: () => void;
   bottom: () => void;
   loading: boolean;
@@ -45,6 +49,7 @@ export function ThreadNavigation({
   const expanded = pinned || reading || loading;
   const controls = [
     { label: backLabel, icon: "ChevronLeft", run: back },
+    ...(home ? [{ label: homeLabel, icon: "House", run: home }] : []),
     { label: "回到顶部", icon: "ArrowUpToLine", run: top },
     {
       label: loading ? "加载讨论中" : "跳到底部",
@@ -72,12 +77,12 @@ export function ThreadNavigation({
         }}
       >
         {expanded &&
-          controls.map((item, i) => (
+          controls.map((item) => (
             <Pressable
               key={item.icon}
               accessibilityRole="button"
               accessibilityLabel={item.label}
-              disabled={i === 2 && loading}
+              disabled={item.run === bottom && loading}
               onPress={() => {
                 setPinned(false);
                 item.run();

@@ -5,7 +5,7 @@ import {
 import { itemLink } from "../shared/links";
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { useReplyViewport } from "./useReplyViewport";
-import { MenuHost } from "./menu";
+import { ActionMenu, MenuHost } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -28,9 +28,20 @@ import {
   useDebounce,
   useLink,
   cacheKey,
+  readCache,
 } from "./ui";
 import { Review } from "./review";
 import { Discussion, type TimelineNavigation } from "./discussion";
+const fileSelection = z.object({ page: z.number(), path: z.string() });
+const initialFile = { page: 1, path: "" };
+const historyEntry = z.object({
+  file: fileSelection.optional(),
+  n: z.number(),
+  kind: z.enum(["issue", "pull"]),
+  view: z.enum(["discussion", "files"]),
+  offset: z.number(),
+});
+const historyLimit = 50;
 const persisted = z.object({
   selectionScope: z.string().optional(),
   connection: z.string(),
@@ -44,6 +55,9 @@ const persisted = z.object({
         search: z.string(),
         page: z.number(),
         msPage: z.number(),
+        history: historyEntry.array().optional(),
+        listOffset: z.number().optional(),
+        file: fileSelection.optional(),
         filter: z.number(),
         selected: z
           .object({ n: z.number(), kind: z.enum(["issue", "pull"]) })
@@ -66,7 +80,6 @@ const persisted = z.object({
 const empty = { connection: "", repo: "", drafts: {}, reviews: {} };
 export function Panel(props: PluginWorkspacePanelProps) {
   const [width, setWidth] = useState(0),
-    [choose, setChoose] = useState(false),
     [prefs, save] = useTabState<Prefs>(props.tab, persisted, empty);
   const modified =
     Object.values(prefs.drafts).some((s) => !!s.trim()) ||
@@ -78,6 +91,7 @@ export function Panel(props: PluginWorkspacePanelProps) {
   }, [modified, props.tab.setModified]);
   const read = useRpc(api.targets),
     q = useQuery({
+      ...readCache,
       queryKey: ["forge-desk-targets", props.workspaceId, props.revision],
       queryFn: () => read({ workspaceId: props.workspaceId }),
     });
@@ -92,6 +106,42 @@ export function Panel(props: PluginWorkspacePanelProps) {
         (x) => x.connection === prefs.connection && x.repo === prefs.repo,
       )) ||
     q.data?.preferred;
+  const picker = (
+    <ActionMenu
+      label="选择远端仓库"
+      icon="ChevronDown"
+      options={() => ({
+        entries: [
+          ...(q.data?.choices ?? []).map((x) => ({
+            label: x.connection + " · " + x.repo,
+            icon:
+              x.connection === selected?.connection && x.repo === selected.repo
+                ? "Check"
+                : "GitFork",
+            run: () =>
+              save({
+                ...prefs,
+                repo: x.repo,
+                connection: x.connection,
+                selectionScope: JSON.stringify([
+                  props.workspaceId,
+                  q.data?.preferred?.connection,
+                  q.data?.preferred?.repo,
+                ]),
+              }),
+          })),
+          {
+            label: "重新检测 Git remote",
+            icon: "RefreshCw",
+            run: () => {
+              save({ ...prefs, selectionScope: "", repo: "", connection: "" });
+              void q.refetch();
+            },
+          },
+        ],
+      })}
+    />
+  );
   return (
     <Palette.Provider value={props.theme.colors}>
       <View
@@ -104,71 +154,31 @@ export function Panel(props: PluginWorkspacePanelProps) {
           backgroundColor: props.theme.colors.surface0,
         }}
       >
-        {(width >= 700 || !selected) && (
-          <Row>
-            <Action
-              icon="GitFork"
-              label={
-                selected
-                  ? selected.connection + " / " + selected.repo
-                  : "选择仓库"
-              }
-              onPress={() => setChoose(!choose)}
-            />
-            {q.error && (
+        <MenuHost
+          key={JSON.stringify([
+            props.workspaceId,
+            selected?.connection,
+            selected?.repo,
+          ])}
+        >
+          {q.error && (
+            <Row>
+              <Txt>{String(q.error)}</Txt>
               <Button label="重试连接" onPress={() => void q.refetch()} />
-            )}
-          </Row>
-        )}
-        {q.error && <Txt>{String(q.error)}</Txt>}
-        {q.isLoading && <Txt muted>读取连接…</Txt>}
-        {(choose || !selected) && q.data && (
-          <View>
-            {q.data.choices.length === 0 && (
+            </Row>
+          )}
+          {q.isLoading && <Txt muted>读取连接…</Txt>}
+          {!selected && q.data && (
+            <Row>
               <Txt>
-                未找到匹配的 Git remote。请检查工作区 remote 和 daemon
-                的实例连接。
+                {q.data.choices.length
+                  ? "选择远端仓库"
+                  : "未找到匹配的 Git remote。请检查工作区 remote 和 daemon 的实例连接。"}
               </Txt>
-            )}
-            <Button
-              label="重新检测 Git remote"
-              onPress={() => {
-                save({
-                  ...prefs,
-                  selectionScope: "",
-                  repo: "",
-                  connection: "",
-                });
-                void q.refetch();
-              }}
-            />
-            {q.data.choices.map((x) => (
-              <Button
-                key={x.connection + "/" + x.repo}
-                label={x.connection + " · " + x.repo}
-                onPress={() => {
-                  save({
-                    ...prefs,
-                    repo: x.repo,
-                    connection: x.connection,
-                    selectionScope: JSON.stringify([
-                      props.workspaceId,
-                      q.data?.preferred?.connection,
-                      q.data?.preferred?.repo,
-                    ]),
-                  });
-                  setChoose(false);
-                }}
-              />
-            ))}
-          </View>
-        )}
-        {selected && (
-          <MenuHost
-            key={[props.workspaceId, selected.connection, selected.repo].join(
-              "/",
-            )}
-          >
+              {picker}
+            </Row>
+          )}
+          {selected && (
             <Desk
               key={[props.workspaceId, selected.connection, selected.repo].join(
                 "/",
@@ -178,28 +188,28 @@ export function Panel(props: PluginWorkspacePanelProps) {
                 connection: selected.connection,
                 repo: selected.repo,
               }}
-              onRepository={() => setChoose((v) => !v)}
+              picker={picker}
               wide={width >= 700}
               width={width}
               prefs={prefs}
               save={save}
             />
-          </MenuHost>
-        )}
+          )}
+        </MenuHost>
       </View>
     </Palette.Provider>
   );
 }
 type Prefs = z.infer<typeof persisted>;
 function Desk({
-  onRepository,
+  picker,
   target,
   wide,
   width,
   prefs,
   save,
 }: {
-  onRepository: () => void;
+  picker: React.ReactNode;
   target: api.Target;
   wide: boolean;
   width: number;
@@ -226,17 +236,49 @@ function Desk({
     [view, setView] = useState<"discussion" | "files">(
       nav?.view || "discussion",
     ),
+    [file, setFile] = useState(nav?.file ?? initialFile),
     [assign, setAssign] = useState(false),
+    [assignPage, setAssignPage] = useState(1),
     [hideList, setHideList] = useState(false);
   const [form, edit] = useState<api.Milestone | null>(null),
     [unknownReview, setUnknownReview] = useState(0),
     [busy, setBusy] = useState(false),
     lock = useRef(false);
+  const [history, setHistory] = useState(() =>
+    (nav?.history ?? []).slice(-historyLimit),
+  );
+  const listOffset = useRef(nav?.listOffset ?? 0);
+  const listRestore = useRef<number | null>(listOffset.current);
+  const listScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const listVisible = !selected || (wide && !hideList);
   useEffect(() => {
-    const next = { mode, state, search, page, msPage, filter, selected, view };
+    const next = {
+      mode,
+      state,
+      search,
+      page,
+      msPage,
+      filter,
+      selected,
+      view,
+      history,
+      file,
+      listOffset: listOffset.current,
+    };
     if (JSON.stringify(nav) !== JSON.stringify(next))
       save({ ...prefs, nav: { ...prefs.nav, [navKey]: next } });
-  }, [mode, state, search, page, msPage, filter, selected, view]);
+  }, [
+    mode,
+    state,
+    search,
+    page,
+    msPage,
+    filter,
+    selected,
+    view,
+    history,
+    file,
+  ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
     get = useRpc(api.detail),
@@ -244,13 +286,17 @@ function Desk({
     write = useRpc(api.mutate),
     q = useDebounce(search);
   const who = useQuery({
+      ...readCache,
       queryKey: [...key, "me"],
       queryFn: () => ident(target),
     }),
     openLink = useLink(who.data?.url || "");
   const rows = useQuery({
-    queryKey: [...key, "list", mode, state, q, page, filter],
-    enabled: mode !== "milestone",
+    ...readCache,
+    queryKey: listVisible
+      ? [...key, "list", mode, state, q, page, filter]
+      : [...key, "list-hidden"],
+    enabled: listVisible && mode !== "milestone",
     queryFn: () =>
       list({
         ...target,
@@ -262,11 +308,23 @@ function Desk({
       }),
   });
   const ms = useQuery({
-    queryKey: [...key, "ms", msPage],
-    enabled: mode === "milestone" || assign,
+    ...readCache,
+    queryKey: [
+      ...key,
+      "ms",
+      listVisible && mode === "milestone" ? msPage : null,
+    ],
+    enabled: listVisible && mode === "milestone",
     queryFn: () => milestones({ ...target, page: msPage }),
   });
+  const assignment = useQuery({
+    ...readCache,
+    queryKey: [...key, "ms", assign ? assignPage : null],
+    enabled: assign,
+    queryFn: () => milestones({ ...target, page: assignPage }),
+  });
   const detail = useQuery({
+      ...readCache,
       queryKey: [...key, "detail", selected],
       enabled: !!selected,
       queryFn: () => get({ ...target, ...selected! }),
@@ -278,15 +336,7 @@ function Desk({
     selected?.kind,
     selected?.n,
   ]);
-  const refresh = () => qc.invalidateQueries({ queryKey: key });
-  const history = useRef<
-    Array<{
-      n: number;
-      kind: api.Item["kind"];
-      view: typeof view;
-      offset: number;
-    }>
-  >([]);
+  const refresh = () => qc.invalidateQueries({ queryKey: key, type: "active" });
   const detailHeight = useRef(0);
   const offset = useRef(0),
     restore = useRef<number | null>(null);
@@ -295,9 +345,17 @@ function Desk({
     kind: api.Item["kind"],
     nextView: typeof view = "discussion",
   ) {
-    if (selected?.n === n && view === nextView) return;
-    if (selected)
-      history.current.push({ ...selected, view, offset: offset.current });
+    if (selected?.n === n && selected.kind === kind && view === nextView)
+      return;
+    if (selected) {
+      const entry = {
+        ...selected,
+        view,
+        ...(view === "files" ? { file } : {}),
+        offset: restore.current ?? offset.current,
+      };
+      setHistory((previous) => [...previous.slice(1 - historyLimit), entry]);
+    }
     choose(n, kind);
     setView(nextView);
   }
@@ -310,6 +368,7 @@ function Desk({
     else void openLink(raw, page);
   }
   function choose(n: number, kind: api.Item["kind"]) {
+    setFile(initialFile);
     offset.current = 0;
     restore.current = null;
     select({ n, kind });
@@ -335,7 +394,7 @@ function Desk({
     } finally {
       lock.current = false;
       setBusy(false);
-      void refresh();
+      void qc.invalidateQueries({ queryKey: key });
     }
   }
   const replyViewport = useReplyViewport(
@@ -368,15 +427,28 @@ function Desk({
       if (current()) setJumping(false);
     }
   }
-  const backLabel = history.current.length ? "返回上一页" : "返回列表";
+  const backLabel = history.length ? "返回上一页" : "返回列表";
   function goBack() {
-    const prev = history.current.pop();
+    const prev = history.at(-1);
     if (prev) {
+      setHistory((previous) => previous.slice(0, -1));
       choose(prev.n, prev.kind);
       setView(prev.view);
-      restore.current = prev.offset;
+      setFile(prev.file ?? initialFile);
+      // A cold thread can have fewer loaded pages. Start at its header in that case.
+      const warm =
+        qc.getQueryData([...key, "detail", { kind: prev.kind, n: prev.n }]) &&
+        (prev.view !== "discussion" ||
+          qc.getQueryData([...key, "timeline", prev.n]));
+      restore.current = warm ? prev.offset : null;
       return;
     }
+    goHome();
+  }
+  function goHome() {
+    setHistory([]);
+    if (!listVisible) listRestore.current = listOffset.current;
+    setAssign(false);
     select(null);
     setHideList(false);
   }
@@ -390,8 +462,25 @@ function Desk({
     open: 0,
     closed: 0,
   };
+  const homeLabel =
+    "返回" + { issue: "议题", pull: "PR", milestone: "里程碑" }[mode] + "首页";
   const repoControl = (
-    <Action label={target.repo} icon="GitFork" onPress={onRepository} />
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        flexShrink: 1,
+        minWidth: 0,
+      }}
+    >
+      <Action
+        label={target.repo}
+        accessibilityLabel={homeLabel}
+        icon="GitFork"
+        onPress={goHome}
+      />
+      {picker}
+    </View>
   );
   const navigation = (
     <View
@@ -435,8 +524,28 @@ function Desk({
       )}
     </View>
   );
-  const listView = (
+  const listView = listVisible && (
     <ScrollView
+      ref={listScroll}
+      onScroll={(e) => {
+        listOffset.current = Math.max(0, e.nativeEvent.contentOffset.y);
+      }}
+      scrollEventThrottle={64}
+      onScrollBeginDrag={() => {
+        listRestore.current = null;
+      }}
+      onContentSizeChange={() => {
+        if (
+          listRestore.current !== null &&
+          (mode === "milestone" ? ms.data : rows.data)
+        ) {
+          listScroll.current?.scrollTo({
+            y: listRestore.current,
+            animated: false,
+          });
+          listRestore.current = null;
+        }
+      }}
       keyboardShouldPersistTaps="handled"
       style={{ flex: 1 }}
       contentContainerStyle={{ gap: 8, padding: 5 }}
@@ -467,9 +576,10 @@ function Desk({
           <Pressable
             key={m}
             accessibilityRole="tab"
+            aria-selected={mode === m}
             accessibilityState={{ selected: mode === m }}
             onPress={() => {
-              history.current = [];
+              setHistory([]);
               setMode(m);
               setPage(1);
               setFilter(0);
@@ -625,7 +735,7 @@ function Desk({
               />
             )}
           </Row>
-          {rows.isFetching && <Txt muted>加载中…</Txt>}
+          {rows.isLoading && <Txt muted>加载中…</Txt>}
           {rows.error && <Txt>{String(rows.error)}</Txt>}
           {rows.data?.length === 0 && <Txt muted>没有符合条件的条目</Txt>}
           <View>
@@ -635,7 +745,7 @@ function Desk({
                 accessibilityRole="button"
                 accessibilityLabel={"#" + row.n + " " + row.title}
                 onPress={() => {
-                  history.current = [];
+                  setHistory([]);
                   choose(row.n, row.kind);
                 }}
                 style={({ pressed }) => ({
@@ -688,6 +798,7 @@ function Desk({
       }}
     >
       <View style={{ flex: 1, minHeight: 0 }}>
+        {wide && <Row>{repoControl}</Row>}
         {wide && who.data && (
           <Txt muted>
             {who.data.login}
@@ -703,19 +814,17 @@ function Desk({
             gap: 8,
           }}
         >
-          {
+          {listVisible && (
             <View
               style={
-                selected && (!wide || hideList)
-                  ? { display: "none" }
-                  : wide && selected
-                    ? { width: width >= 960 ? 290 : 218 }
-                    : { flex: 1 }
+                wide && selected
+                  ? { width: width >= 960 ? 290 : 218 }
+                  : { flex: 1 }
               }
             >
               {listView}
             </View>
-          }
+          )}
           {selected && (
             <View
               ref={replyViewport.panel}
@@ -736,9 +845,17 @@ function Desk({
                 }}
                 onContentSizeChange={(_w, h) => {
                   const y = restore.current;
-                  if (y !== null && item && h >= y) {
-                    detailScroll.current?.scrollTo({ y, animated: false });
-                    if (h >= y + detailHeight.current) restore.current = null;
+                  if (
+                    y !== null &&
+                    item &&
+                    who.data &&
+                    detailHeight.current > 0
+                  ) {
+                    detailScroll.current?.scrollTo({
+                      y: Math.min(y, Math.max(0, h - detailHeight.current)),
+                      animated: false,
+                    });
+                    restore.current = null;
                   }
                 }}
                 scrollEventThrottle={80}
@@ -746,7 +863,7 @@ function Desk({
                   detailHeight.current = e.nativeEvent.layout.height;
                   replyViewport.reveal();
                 }}
-                key={selected.kind + selected.n}
+                key={selected.kind + selected.n + view}
                 keyboardShouldPersistTaps="handled"
                 style={{ flex: 1 }}
                 contentContainerStyle={{ gap: 10, padding: 5 }}
@@ -758,7 +875,7 @@ function Desk({
                     onPress={() => setUnknownReview(0)}
                   />
                 )}
-                {detail.isFetching && <Txt muted>读取详情…</Txt>}
+                {detail.isLoading && <Txt muted>读取详情…</Txt>}
                 {detail.error && <Txt>{String(detail.error)}</Txt>}
                 {item && who.data && (
                   <>
@@ -801,7 +918,7 @@ function Desk({
                                 : "未设置"))
                           }
                           onPress={() => {
-                            setMsPage(1);
+                            setAssignPage(1);
                             setAssign(!assign);
                           }}
                         />
@@ -823,7 +940,7 @@ function Desk({
                             )
                           }
                         />
-                        {ms.data?.map((m) => (
+                        {assignment.data?.map((m) => (
                           <Button
                             key={m.id}
                             label={m.title}
@@ -836,14 +953,16 @@ function Desk({
                           />
                         ))}
                         <Pages
-                          page={msPage}
-                          next={!!ms.data?.length}
-                          set={setMsPage}
+                          page={assignPage}
+                          next={!!assignment.data?.length}
+                          set={setAssignPage}
                         />
                       </View>
                     )}
                     {view === "files" ? (
                       <Review
+                        fileSelection={file}
+                        setFileSelection={setFile}
                         target={target}
                         item={item}
                         draft={
@@ -894,6 +1013,8 @@ function Desk({
                   navigationRef={readingNavigation}
                   backLabel={backLabel}
                   back={goBack}
+                  home={history.length ? goHome : undefined}
+                  homeLabel={homeLabel}
                   top={() => {
                     jumpToken.current++;
                     setJumping(false);

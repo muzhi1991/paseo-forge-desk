@@ -14,6 +14,7 @@ import {
   useColors,
   useDebounce,
   cacheKey,
+  readCache,
 } from "./ui";
 import { bindFiles, pickFiles, type Attachment } from "./attachment";
 const tools = [
@@ -80,6 +81,7 @@ export function Editor({
   const term = useDebounce(match?.[2] || ""),
     type = match?.[1] as "@" | "#" | undefined;
   const opts = useQuery({
+    ...readCache,
     queryKey: [...cacheKey(target), "suggest", type, term],
     enabled: !!type && !preview && term === match?.[2],
     queryFn: () => search({ ...target, type: type!, q: term }),

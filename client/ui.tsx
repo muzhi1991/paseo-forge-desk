@@ -6,6 +6,11 @@ import {
   type PluginWorkspacePanelProps,
 } from "@getpaseo/plugin/client";
 import type { Target } from "../shared/contracts";
+export const readCache = {
+  staleTime: 30_000,
+  gcTime: 300_000,
+  structuralSharing: true,
+};
 export const Palette = createContext<
   PluginWorkspacePanelProps["theme"]["colors"]
 >(null!);
@@ -160,6 +165,7 @@ export const uncertainWrite = (error: unknown) =>
 
 export function Action({
   label,
+  accessibilityLabel = label,
   icon,
   iconOnly = false,
   active = false,
@@ -168,6 +174,7 @@ export function Action({
   onPress,
 }: {
   label: string;
+  accessibilityLabel?: string;
   icon?: string;
   iconOnly?: boolean;
   active?: boolean;
@@ -181,7 +188,7 @@ export function Action({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, selected: active }}
       disabled={disabled}
       onPress={onPress}

@@ -176,6 +176,7 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
                     <Text
                       style={{
                         color: e.danger ? c.statusDanger : c.foreground,
+                        flexShrink: 1,
                         fontSize: 14,
                       }}
                     >

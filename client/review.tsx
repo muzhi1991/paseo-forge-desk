@@ -5,7 +5,7 @@ import { ScrollView, Modal } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import { Button, Field, Row, Txt, useColors, cacheKey } from "./ui";
+import { Button, Field, Row, Txt, useColors, cacheKey, readCache } from "./ui";
 export type ReviewDraft = {
   head: string;
   notes: api.Note[];
@@ -42,7 +42,11 @@ export function Review({
   canWrite,
   self,
   submit,
+  fileSelection: { page, path },
+  setFileSelection,
 }: {
+  fileSelection: { page: number; path: string };
+  setFileSelection: (v: { page: number; path: string }) => void;
   target: api.Target;
   item: api.Item;
   draft: ReviewDraft;
@@ -55,18 +59,19 @@ export function Review({
   const c = useColors(),
     getFiles = useRpc(api.files),
     getDiff = useRpc(api.diff),
-    [page, setPage] = useState(1),
-    [path, select] = useState(""),
     [relocate, setRelocate] = useState(-1),
     [form, formSet] = useState(false),
     [edit, setEdit] = useState<{ note: api.Note; index: number } | null>(null);
   const key = [...cacheKey(target), item.n, item.head],
     files = useQuery({
+      ...readCache,
       queryKey: [...key, "files", page],
       queryFn: () => getFiles({ ...target, n: item.n, page }),
     }),
     file = files.data?.find((f) => f.path === path) || files.data?.[0];
   const diff = useQuery({
+    ...readCache,
+    gcTime: 60_000,
     queryKey: [...key, "diff", file?.path],
     enabled: !!file,
     queryFn: () =>
@@ -91,20 +96,26 @@ export function Review({
             key={f.path}
             label={f.path + "  +" + f.added + " −" + f.deleted}
             active={f === file}
-            onPress={() => select(f.path)}
+            onPress={() => setFileSelection({ page, path: f.path })}
           />
         ))}
       </Row>
       <Row>
         {page > 1 && (
-          <Button label="上一页文件" onPress={() => setPage(page - 1)} />
+          <Button
+            label="上一页文件"
+            onPress={() => setFileSelection({ page: page - 1, path: "" })}
+          />
         )}{" "}
         {!!files.data?.length && (
-          <Button label="下一页文件" onPress={() => setPage(page + 1)} />
+          <Button
+            label="下一页文件"
+            onPress={() => setFileSelection({ page: page + 1, path: "" })}
+          />
         )}
       </Row>
       {diff.error && <Txt>{String(diff.error)}</Txt>}
-      {diff.isFetching && <Txt muted>读取差异…</Txt>}
+      {diff.isLoading && <Txt muted>读取差异…</Txt>}
       {diff.data?.truncated && (
         <Txt muted>文件已截断或无法可靠定位，可在原网页查看。</Txt>
       )}

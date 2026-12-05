@@ -1,7 +1,7 @@
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { ActionMenu } from "./menu";
 import { uncertainWrite } from "./ui";
-import React, { useImperativeHandle, useRef, useState } from "react";
+import React, { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { View, Text } from "react-native";
 import { Icon, copyText, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -11,7 +11,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import { Button, Field, Row, Txt, useColors, cacheKey } from "./ui";
+import { Button, Field, Row, Txt, useColors, cacheKey, readCache } from "./ui";
 import { Editor } from "./editor";
 import type { Attachment } from "./attachment";
 type Who = { login: string; write: boolean; archived: boolean; url: string };
@@ -80,6 +80,7 @@ export function Discussion({
   } | null>(null);
   const [uncertain, setUncertain] = useState(false),
     q = useInfiniteQuery({
+      ...readCache,
       queryKey: [...cacheKey(target), "timeline", item.n],
       initialPageParam: 1,
       queryFn: ({ pageParam }) =>
@@ -105,8 +106,12 @@ export function Discussion({
       if (result.error) throw result.error;
     },
   }));
-  const entries = Array.from(
-    new Map((q.data?.pages.flat() || []).map((e) => [e.id, e])).values(),
+  const entries = useMemo(
+    () =>
+      Array.from(
+        new Map((q.data?.pages.flat() || []).map((e) => [e.id, e])).values(),
+      ),
+    [q.data],
   );
   const canWrite = !who.archived && (!item.locked || who.write),
     canState =
@@ -203,7 +208,7 @@ export function Discussion({
   }
   return (
     <View style={{ gap: 10 }}>
-      {q.isFetching && <Txt muted>读取时间线…</Txt>}
+      {q.isLoading && <Txt muted>读取时间线…</Txt>}
       {q.error && <Txt>{String(q.error)}</Txt>}
       {entries.map((e) => {
         if (!e.commentId) {
@@ -523,6 +528,7 @@ function Assets({
   const read = useRpc(api.assets),
     [show, setShow] = useState(false);
   const q = useQuery({
+    ...readCache,
     queryKey: [...cacheKey(target), "assets", cid],
     queryFn: () => read({ ...target, cid }),
     enabled: attachments === undefined,
@@ -559,6 +565,7 @@ function ReviewNotes({
 }) {
   const read = useRpc(api.reviewNotes),
     q = useInfiniteQuery({
+      ...readCache,
       queryKey: [...cacheKey(target), "reviewNotes", n, reviewId],
       initialPageParam: 1,
       queryFn: ({ pageParam }) =>
