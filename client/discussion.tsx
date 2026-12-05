@@ -5,7 +5,7 @@ import { useTimelineSide } from "./useTimelineSide";
 import { groupActivity, timelinePageSize } from "../shared/timeline";
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { ActionMenu } from "./menu";
-import { Action, uncertainWrite } from "./ui";
+import { Action, Palette, uncertainWrite } from "./ui";
 import React, {
   useEffect,
   useImperativeHandle,
@@ -970,45 +970,47 @@ export function Discussion({
         }}
       >
         <Modal.Content>
-          <Txt>
-            {target.repo} #{item.n} · {item.title}
-          </Txt>
-          {pending === "reference" && (
-            <Field
-              value={title}
-              onChangeText={setTitle}
-              placeholder="新 Issue 标题"
+          <Palette.Provider value={c}>
+            <Txt>
+              {target.repo} #{item.n} · {item.title}
+            </Txt>
+            {pending === "reference" && (
+              <Field
+                value={title}
+                onChangeText={setTitle}
+                placeholder="新 Issue 标题"
+              />
+            )}
+            <Button
+              label="确认"
+              disabled={busy || (pending === "reference" && !title.trim())}
+              onPress={() => {
+                const op = pending,
+                  e = menu;
+                confirm(null);
+                setMenu(null);
+                if (op === "state") submit(true);
+                else if (e)
+                  void run(async () => {
+                    if (op === "delete") {
+                      await cmd({
+                        op: "delete",
+                        cid: e.commentId,
+                        updated: e.updated,
+                      });
+                      if (focusedId) showTimeline();
+                    } else {
+                      const r = await cmd({
+                        op: "create",
+                        title,
+                        body: quote(e),
+                      });
+                      onOpen(r.id!, "issue");
+                    }
+                  });
+              }}
             />
-          )}
-          <Button
-            label="确认"
-            disabled={busy || (pending === "reference" && !title.trim())}
-            onPress={() => {
-              const op = pending,
-                e = menu;
-              confirm(null);
-              setMenu(null);
-              if (op === "state") submit(true);
-              else if (e)
-                void run(async () => {
-                  if (op === "delete") {
-                    await cmd({
-                      op: "delete",
-                      cid: e.commentId,
-                      updated: e.updated,
-                    });
-                    if (focusedId) showTimeline();
-                  } else {
-                    const r = await cmd({
-                      op: "create",
-                      title,
-                      body: quote(e),
-                    });
-                    onOpen(r.id!, "issue");
-                  }
-                });
-            }}
-          />
+          </Palette.Provider>
         </Modal.Content>
       </Modal>
     </View>

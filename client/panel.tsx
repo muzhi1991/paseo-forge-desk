@@ -1349,51 +1349,53 @@ function Desk({
           }}
         >
           <Modal.Content>
-            {form && (
-              <View style={{ gap: 8 }}>
-                <Field
-                  value={form.title}
-                  placeholder="名称"
-                  onChangeText={(title) => edit({ ...form, title })}
-                />
-                <Field
-                  multiline
-                  value={form.description}
-                  placeholder="描述"
-                  onChangeText={(description) => edit({ ...form, description })}
-                />
-                <Field
-                  value={form.due}
-                  placeholder="YYYY-MM-DD"
-                  onChangeText={(due) => edit({ ...form, due })}
-                />
-                <Button
-                  label={form.state === "open" ? "开放" : "已关闭"}
-                  onPress={() =>
-                    edit({
-                      ...form,
-                      state: form.state === "open" ? "closed" : "open",
-                    })
-                  }
-                />
-                <Row>
-                  <Button label="取消" onPress={() => edit(null)} />
+            <Palette.Provider value={c}>
+              {form && (
+                <View style={{ gap: 8 }}>
+                  <Field
+                    value={form.title}
+                    placeholder="名称"
+                    onChangeText={(title) => edit({ ...form, title })}
+                  />
+                  <Field
+                    multiline
+                    value={form.description}
+                    placeholder="描述"
+                    onChangeText={(description) => edit({ ...form, description })}
+                  />
+                  <Field
+                    value={form.due}
+                    placeholder="YYYY-MM-DD"
+                    onChangeText={(due) => edit({ ...form, due })}
+                  />
                   <Button
-                    label="保存"
-                    disabled={
-                      busy ||
-                      !form.title.trim() ||
-                      (!!form.due && !/^\d{4}-\d{2}-\d{2}$/.test(form.due))
-                    }
+                    label={form.state === "open" ? "开放" : "已关闭"}
                     onPress={() =>
-                      void change({ op: "milestone", ...form }, () =>
-                        edit(null),
-                      )
+                      edit({
+                        ...form,
+                        state: form.state === "open" ? "closed" : "open",
+                      })
                     }
                   />
-                </Row>
-              </View>
-            )}
+                  <Row>
+                    <Button label="取消" onPress={() => edit(null)} />
+                    <Button
+                      label="保存"
+                      disabled={
+                        busy ||
+                        !form.title.trim() ||
+                        (!!form.due && !/^\d{4}-\d{2}-\d{2}$/.test(form.due))
+                      }
+                      onPress={() =>
+                        void change({ op: "milestone", ...form }, () =>
+                          edit(null),
+                        )
+                      }
+                    />
+                  </Row>
+                </View>
+              )}
+            </Palette.Provider>
           </Modal.Content>
         </Modal>
       </View>
