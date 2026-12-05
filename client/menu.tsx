@@ -7,11 +7,16 @@ import React, {
 } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useColors } from "./ui";
+import { useQuery } from "@tanstack/react-query";
+import { Action, Row, Txt, readCache, useColors } from "./ui";
 
 type Entry = { label: string; icon: string; run: () => void; danger?: boolean };
 type Reaction = { label: string; run: () => void };
-type Options = { entries: Entry[]; reactions?: Reaction[] };
+type Options = {
+  entries: Entry[];
+  reactions?: Reaction[];
+  content?: (close: () => void) => React.ReactNode;
+};
 type Anchor = React.ElementRef<typeof View>;
 const Open = createContext<(anchor: Anchor, actions: Options) => void>(
   () => {},
@@ -20,32 +25,56 @@ export function ActionMenu({
   label,
   icon,
   options,
+  caption,
+  disabled = false,
 }: {
   label: string;
   icon: string;
   options: () => Options;
+  caption?: string;
+  disabled?: boolean;
 }) {
   const anchor = useRef<Anchor>(null),
     open = useContext(Open),
     c = useColors();
   return (
-    <View collapsable={false} ref={anchor}>
+    <View
+      collapsable={false}
+      ref={anchor}
+      style={{ maxWidth: "100%", flexShrink: 1 }}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        disabled={disabled}
         onPress={() => {
           if (anchor.current) open(anchor.current, options());
         }}
         style={({ pressed }) => ({
-          width: 40,
+          width: caption ? undefined : 40,
+          paddingHorizontal: caption ? 8 : 0,
+          flexDirection: "row",
+          gap: 5,
           height: 40,
           borderRadius: 6,
           alignItems: "center",
-          justifyContent: "center",
+          justifyContent: caption ? "flex-start" : "center",
           backgroundColor: pressed ? c.surface2 : "transparent",
         })}
       >
-        <Icon name={icon} size={18} color={c.foregroundMuted} />
+        <Icon name={icon} size={caption ? 15 : 18} color={c.foregroundMuted} />
+        {caption && (
+          <>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              style={{ flexShrink: 1, color: c.foreground, fontSize: 13 }}
+            >
+              {caption}
+            </Text>
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </>
+        )}
       </Pressable>
     </View>
   );
@@ -90,12 +119,12 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
   function open(anchor: Anchor, actions: Options) {
     anchor.measureInWindow((x, y, w, h) =>
       root.current?.measureInWindow((rx, ry, rw, rh) => {
-        const width = Math.min(208, rw - 12),
+        const width = Math.min(actions.content ? 340 : 208, rw - 12),
           below = rh - (y - ry + h) - 8,
           above = y - ry - 8,
           up =
             below <
-              actions.entries.length * 40 +
+              (actions.content ? 280 : actions.entries.length * 40) +
                 (actions.reactions?.length ? 46 : 0) +
                 8 && above > below;
         set({
@@ -103,7 +132,10 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
           width,
           left: Math.max(6, Math.min(rw - width - 6, x - rx + w - width)),
           ...(up ? { bottom: rh - (y - ry) + 3 } : { top: y - ry + h + 3 }),
-          maxHeight: Math.max(40, up ? above : below),
+          maxHeight: Math.min(
+            actions.content ? 320 : Infinity,
+            Math.max(40, up ? above : below),
+          ),
         });
       }),
     );
@@ -153,6 +185,7 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ padding: 4 }}
               >
+                {menu.content?.(() => set(null))}
                 {menu.entries.map((e) => (
                   <Pressable
                     key={e.label}
@@ -216,5 +249,82 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
         )}
       </View>
     </Open.Provider>
+  );
+}
+
+export function PickerPage<T>({
+  initialPage = 1,
+  queryKey,
+  load,
+  entry,
+  select,
+  clear,
+  limit,
+}: {
+  initialPage?: number;
+  queryKey: readonly unknown[];
+  load: (page: number) => Promise<T[]>;
+  entry: (value: T) => { id?: number; label: string; selected: boolean };
+  select: (value: T, page: number) => void;
+  clear?: () => void;
+  limit: number;
+}) {
+  const [page, setPage] = useState(initialPage),
+    c = useColors();
+  const q = useQuery({
+    ...readCache,
+    queryKey: [...queryKey, page],
+    queryFn: () => load(page),
+  });
+  return (
+    <View>
+      {clear && <Action label="移除里程碑" icon="X" onPress={clear} />}
+      {q.isLoading && <Txt muted>加载中…</Txt>}
+      {q.error && (
+        <>
+          <Txt>{String(q.error)}</Txt>
+          <Action label="重试" onPress={() => void q.refetch()} />
+        </>
+      )}
+      {q.data?.length === 0 && <Txt muted>本页没有可选项</Txt>}
+      {q.data?.map((value) => {
+        const choice = entry(value);
+        return (
+          <Pressable
+            key={choice.id ?? choice.label}
+            accessibilityRole="button"
+            accessibilityState={{ selected: choice.selected }}
+            onPress={() => select(value, page)}
+            style={({ pressed }) => ({
+              minHeight: 40,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 8,
+              borderRadius: 5,
+              backgroundColor:
+                pressed || choice.selected ? c.surface2 : "transparent",
+            })}
+          >
+            <View style={{ width: 16 }}>
+              {choice.selected && (
+                <Icon name="Check" size={15} color={c.accent} />
+              )}
+            </View>
+            <Text style={{ flex: 1, color: c.foreground, fontSize: 13 }}>
+              {choice.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+      <Row>
+        {page > 1 && (
+          <Action label="上一页" onPress={() => setPage(page - 1)} />
+        )}
+        {q.data && q.data.length >= limit && (
+          <Action label="下一页" onPress={() => setPage(page + 1)} />
+        )}
+      </Row>
+    </View>
   );
 }

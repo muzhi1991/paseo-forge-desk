@@ -5,7 +5,7 @@ import {
 import { itemLink } from "../shared/links";
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { useReplyViewport } from "./useReplyViewport";
-import { ActionMenu, MenuHost } from "./menu";
+import { ActionMenu, MenuHost, PickerPage } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -237,8 +237,6 @@ function Desk({
       nav?.view || "discussion",
     ),
     [file, setFile] = useState(nav?.file ?? initialFile),
-    [assign, setAssign] = useState(false),
-    [assignPage, setAssignPage] = useState(1),
     [hideList, setHideList] = useState(false);
   const [form, edit] = useState<api.Milestone | null>(null),
     [unknownReview, setUnknownReview] = useState(0),
@@ -317,12 +315,6 @@ function Desk({
     enabled: listVisible && mode === "milestone",
     queryFn: () => milestones({ ...target, page: msPage }),
   });
-  const assignment = useQuery({
-    ...readCache,
-    queryKey: [...key, "ms", assign ? assignPage : null],
-    enabled: assign,
-    queryFn: () => milestones({ ...target, page: assignPage }),
-  });
   const detail = useQuery({
       ...readCache,
       // Forgejo and Gitea share a number space for issues and PRs.
@@ -381,7 +373,6 @@ function Desk({
     restore.current = null;
     select({ n, kind });
     setView("discussion");
-    setAssign(false);
   }
   async function change(command: api.Command, success: () => void) {
     if (lock.current) return;
@@ -456,7 +447,6 @@ function Desk({
   function goHome() {
     setHistory([]);
     if (!listVisible) listRestore.current = listOffset.current;
-    setAssign(false);
     select(null);
     setHideList(false);
   }
@@ -888,7 +878,9 @@ function Desk({
                 {item && who.data && (
                   <>
                     <Txt bold size={wide ? 20 : 17}>
-                      <Text style={{ color: c.accent }}>#{item.n}</Text>{" "}
+                      <Text style={{ color: c.accent }}>
+                        {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
+                      </Text>{" "}
                       {item.title}
                     </Txt>
                     <Txt muted>
@@ -918,19 +910,48 @@ function Desk({
                         />
                       )}
                       {writable ? (
-                        <Action
+                        <ActionMenu
                           icon="Milestone"
-                          label={
+                          label="设置里程碑"
+                          disabled={busy}
+                          caption={
                             "里程碑 · " +
                             (item.milestoneTitle ||
                               (item.milestone
                                 ? "#" + item.milestone
                                 : "未设置"))
                           }
-                          onPress={() => {
-                            setAssignPage(1);
-                            setAssign(!assign);
-                          }}
+                          options={() => ({
+                            entries: [],
+                            content: (close) => {
+                              const apply = (id: number) => {
+                                close();
+                                if (id !== item.milestone)
+                                  void change(
+                                    { op: "assign", milestone: id },
+                                    () => {},
+                                  );
+                              };
+                              return (
+                                <PickerPage
+                                  queryKey={[...key, "ms"]}
+                                  limit={50}
+                                  load={(page) =>
+                                    milestones({ ...target, page })
+                                  }
+                                  entry={(m) => ({
+                                    id: m.id,
+                                    label: m.title,
+                                    selected: m.id === item.milestone,
+                                  })}
+                                  clear={
+                                    item.milestone ? () => apply(0) : undefined
+                                  }
+                                  select={(m) => apply(m.id)}
+                                />
+                              );
+                            },
+                          })}
                         />
                       ) : (
                         <Txt muted>
@@ -940,35 +961,6 @@ function Desk({
                         </Txt>
                       )}
                     </Row>
-                    {assign && writable && (
-                      <View>
-                        <Button
-                          label="移除里程碑"
-                          onPress={() =>
-                            void change({ op: "assign", milestone: 0 }, () =>
-                              setAssign(false),
-                            )
-                          }
-                        />
-                        {assignment.data?.map((m) => (
-                          <Button
-                            key={m.id}
-                            label={m.title}
-                            onPress={() =>
-                              void change(
-                                { op: "assign", milestone: m.id },
-                                () => setAssign(false),
-                              )
-                            }
-                          />
-                        ))}
-                        <Pages
-                          page={assignPage}
-                          next={!!assignment.data?.length}
-                          set={setAssignPage}
-                        />
-                      </View>
-                    )}
                     {view === "files" ? (
                       <Review
                         checkingHead={detail.isRefetching}
