@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View, ScrollView } from "react-native";
 import { Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -39,7 +39,9 @@ export function Editor({
   stateLabel,
   files,
   setFiles,
-  focusKey,
+  focusRequest,
+  onFocus,
+  onBlur,
 }: {
   target: api.Target;
   value: string;
@@ -52,7 +54,9 @@ export function Editor({
   stateLabel?: string;
   files: Attachment[];
   setFiles: React.Dispatch<React.SetStateAction<Attachment[]>>;
-  focusKey?: number;
+  focusRequest?: { value: string };
+  onFocus?: () => void;
+  onBlur?: () => void;
 }) {
   const c = useColors(),
     toast = useToast(),
@@ -85,15 +89,24 @@ export function Editor({
     if (Platform.OS === "web" && !preview)
       return bindFiles(input.current, add, (s) => toast.error(s));
   }, [preview, setFiles]);
-  useEffect(() => {
-    if (!focusKey) return;
-    mode(false);
-    const t = setTimeout(() => {
-      move({ start: value.length, end: value.length });
-      input.current?.focus();
-    }, 20);
-    return () => clearTimeout(t);
-  }, [focusKey]);
+  const handled = useRef<typeof focusRequest>(undefined);
+  useLayoutEffect(() => {
+    if (
+      !focusRequest ||
+      handled.current === focusRequest ||
+      value !== focusRequest.value
+    )
+      return;
+    if (preview) {
+      mode(false);
+      return;
+    }
+    if (!input.current) return;
+    handled.current = focusRequest;
+    move({ start: value.length, end: value.length });
+    onFocus?.();
+    input.current.focus();
+  }, [focusRequest, value, preview, onFocus]);
   function move(s: { start: number; end: number }) {
     select(s);
     requestSelection(s);
@@ -195,6 +208,8 @@ export function Editor({
           </ScrollView>
           <Field
             ref={input}
+            onFocus={onFocus}
+            onBlur={onBlur}
             multiline
             editable={!busy}
             value={value}
@@ -240,7 +255,12 @@ export function Editor({
               }
             }}
             placeholder="写评论，@ 提及账号，# 引用任务"
-            style={{ minHeight: 100, textAlignVertical: "top", borderWidth: 0 }}
+            style={{
+              minHeight: 100,
+              maxHeight: 180,
+              textAlignVertical: "top",
+              borderWidth: 0,
+            }}
           />
           {!!candidates.length && (
             <Row>

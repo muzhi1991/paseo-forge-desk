@@ -1,3 +1,4 @@
+import { useReplyViewport } from "./useReplyViewport";
 import { MenuHost } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
@@ -305,7 +306,10 @@ function Desk({
       void refresh();
     }
   }
-  const detailScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const replyViewport = useReplyViewport(
+    JSON.stringify([navKey, selected?.kind, selected?.n, view]),
+  );
+  const detailScroll = replyViewport.scroll;
   const timelineNav = useRef<TimelineNavigation>(null);
   const [jumping, setJumping] = useState(false);
   const jumpToken = useRef(0);
@@ -662,12 +666,16 @@ function Desk({
         }
         {selected && (
           <View
+            ref={replyViewport.panel}
+            collapsable={false}
+            onLayout={replyViewport.measure}
             key={selected.kind + selected.n}
             style={{ flex: 1, minWidth: 0, minHeight: 0 }}
           >
             {wide && navigation}
             <ScrollView
               ref={detailScroll}
+              onLayout={replyViewport.reveal}
               key={selected.kind + selected.n}
               keyboardShouldPersistTaps="handled"
               style={{ flex: 1 }}
@@ -789,6 +797,8 @@ function Desk({
                       <Markdown>{item.body}</Markdown>
                       <Discussion
                         navigationRef={timelineNav}
+                        onReplyFocus={replyViewport.focusReply}
+                        onReplyBlur={replyViewport.blurReply}
                         target={target}
                         item={item}
                         who={who.data}
@@ -840,6 +850,9 @@ function Desk({
                   onPress={() => void jumpToEnd()}
                 />
               </View>
+            )}
+            {replyViewport.inset > 0 && (
+              <View style={{ height: replyViewport.inset, flexShrink: 0 }} />
             )}
           </View>
         )}

@@ -40,6 +40,8 @@ export type TimelineNavigation = {
 };
 export function Discussion({
   navigationRef,
+  onReplyFocus,
+  onReplyBlur,
   target,
   item,
   who,
@@ -50,6 +52,8 @@ export function Discussion({
   target: api.Target;
   item: api.Item;
   navigationRef: React.Ref<TimelineNavigation>;
+  onReplyFocus: () => void;
+  onReplyBlur: () => void;
   who: Who;
   draft: string;
   save: (v: string) => void;
@@ -66,7 +70,7 @@ export function Discussion({
     [editText, setEditText] = useState(""),
     [files, setFiles] = useState<Attachment[]>([]),
     [editFiles, setEditFiles] = useState<Attachment[]>([]),
-    [focus, setFocus] = useState(0);
+    [focusRequest, setFocusRequest] = useState<{ value: string }>();
   const [pending, confirm] = useState<"delete" | "state" | "reference" | null>(
       null,
     ),
@@ -144,6 +148,11 @@ export function Discussion({
         .join("\n") +
       "\n\n"
     );
+  }
+  function replyTo(e: Parameters<typeof quote>[0]) {
+    const next = (draft ? draft + "\n\n" : "") + quote(e);
+    save(next);
+    setFocusRequest({ value: next });
   }
   async function finish(r: NonNullable<typeof receipt>) {
     let rest = [...r.remaining];
@@ -253,11 +262,7 @@ export function Discussion({
                   reply={
                     canWrite
                       ? (r) => {
-                          save(
-                            (draft ? draft + "\n\n" : "") +
-                              quote({ ...r, commentId: 0 }),
-                          );
-                          setFocus((v) => v + 1);
+                          replyTo({ ...r, commentId: 0 });
                         }
                       : undefined
                   }
@@ -296,8 +301,7 @@ export function Discussion({
                             label: "引用回复",
                             icon: "Quote",
                             run: () => {
-                              save((draft ? draft + "\n\n" : "") + quote(e));
-                              setFocus((v) => v + 1);
+                              replyTo(e);
                             },
                           },
                         ]
@@ -438,7 +442,9 @@ export function Discussion({
           files={files}
           setFiles={setFiles}
           busy={busy || uncertain}
-          focusKey={focus}
+          focusRequest={focusRequest}
+          onFocus={onReplyFocus}
+          onBlur={onReplyBlur}
           onSend={() => submit()}
           onState={canState ? () => confirm("state") : undefined}
           stateLabel={
