@@ -18,6 +18,7 @@ export function ConnectionSettings({ theme }: PluginSurfaceProps) {
   );
 }
 type Page =
+  | { kind: "initial" }
   | { kind: "list" }
   | { kind: "form"; current?: ConnectionSummary }
   | { kind: "delete"; current: ConnectionSummary };
@@ -26,7 +27,7 @@ function Servers() {
   const list = useRpc(listConnections);
   const remove = useRpc(deleteConnection);
   const [rows, setRows] = useState<ConnectionSummary[]>();
-  const [page, navigate] = useState<Page>({ kind: "list" });
+  const [page, navigate] = useState<Page>({ kind: "initial" });
   const [error, fail] = useState("");
   const [notice, report] = useState("");
   const [attempt, retry] = useState(0);
@@ -45,7 +46,13 @@ function Servers() {
     let active = true;
     list({})
       .then((result) => {
-        if (active) setRows(result);
+        if (!active) return;
+        setRows(result);
+        navigate((previous) =>
+          previous.kind === "initial"
+            ? { kind: result.length ? "list" : "form" }
+            : previous,
+        );
       })
       .catch((e) => {
         if (active) fail(String(e));
@@ -106,7 +113,6 @@ function Servers() {
         </View>
       </View>
     );
-  const border = { borderTopWidth: 1, borderColor: c.border };
   return (
     <View
       onLayout={(e) => resize(e.nativeEvent.layout.width)}
@@ -163,7 +169,7 @@ function Servers() {
                       ? { width: 64 }
                       : i === 2
                         ? { flex: 2 }
-                        : { width: 80, textAlign: "right" },
+                        : { width: 142, textAlign: "right" },
                 ]}
               >
                 {label}
@@ -172,72 +178,14 @@ function Servers() {
           </View>
         )}
         {rows?.map((r, i) => (
-          <View
-            key={r.id}
-            style={[
-              {
-                flexDirection: "row",
-                alignItems: "center",
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                gap: 8,
-              },
-              (wide || i > 0) && border,
-            ]}
-          >
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text
-                numberOfLines={1}
-                style={{ color: c.foreground, fontWeight: "600" }}
-              >
-                {r.id}
-              </Text>
-              {!wide && (
-                <Text
-                  numberOfLines={1}
-                  style={{ fontSize: 12, color: c.foregroundMuted }}
-                >
-                  {r.kind === "forgejo" ? "Forgejo" : "Gitea"} · {r.url}
-                </Text>
-              )}
-            </View>
-            {wide && (
-              <>
-                <Text style={{ width: 64, color: c.foregroundMuted }}>
-                  {r.kind === "forgejo" ? "Forgejo" : "Gitea"}
-                </Text>
-                <Text
-                  selectable
-                  numberOfLines={1}
-                  style={{ flex: 2, color: c.foregroundMuted }}
-                >
-                  {r.url}
-                </Text>
-              </>
-            )}
-            <View
-              style={{
-                flexDirection: "row",
-                width: 80,
-                justifyContent: "flex-end",
-              }}
-            >
-              <Action
-                label="编辑"
-                accessibilityLabel={"编辑 " + r.id}
-                icon="Pencil"
-                iconOnly
-                onPress={() => go({ kind: "form", current: r })}
-              />
-              <Action
-                label="删除"
-                accessibilityLabel={"删除 " + r.id}
-                icon="Trash2"
-                iconOnly
-                onPress={() => go({ kind: "delete", current: r })}
-              />
-            </View>
-          </View>
+          <ServerRow
+            key={JSON.stringify([r.id, r.kind, r.url])}
+            r={r}
+            wide={wide}
+            divider={wide || i > 0}
+            edit={() => go({ kind: "form", current: r })}
+            remove={() => go({ kind: "delete", current: r })}
+          />
         ))}
         {!rows?.length && (
           <Text style={{ padding: 16, color: c.foregroundMuted }}>
@@ -262,6 +210,128 @@ function Servers() {
           {notice}
         </Text>
       )}
+    </View>
+  );
+}
+function ServerRow({
+  r,
+  wide,
+  divider,
+  edit,
+  remove,
+}: {
+  r: ConnectionSummary;
+  wide: boolean;
+  divider: boolean;
+  edit: () => void;
+  remove: () => void;
+}) {
+  const c = useColors();
+  const verify = useRpc(verifyConnection);
+  const [busy, setBusy] = useState(false);
+  const [message, report] = useState("");
+  const [failed, setFailed] = useState(false);
+  async function check() {
+    setBusy(true);
+    report("");
+    setFailed(false);
+    try {
+      const { login } = await verify({
+        ...r,
+        token: "",
+        create: false,
+        save: false,
+      });
+      report("已连接 · " + login);
+    } catch (e) {
+      setFailed(true);
+      report(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: 12,
+          paddingVertical: 6,
+          gap: 8,
+        },
+        divider && { borderTopWidth: 1, borderColor: c.border },
+      ]}
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text
+          numberOfLines={1}
+          style={{ color: c.foreground, fontWeight: "600" }}
+        >
+          {r.id}
+        </Text>
+        {!wide && (
+          <Text
+            numberOfLines={1}
+            style={{ fontSize: 12, color: c.foregroundMuted }}
+          >
+            {r.kind === "forgejo" ? "Forgejo" : "Gitea"} · {r.url}
+          </Text>
+        )}
+        {!!message && (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{
+              fontSize: 12,
+              color: failed ? c.statusDanger : c.statusSuccess,
+            }}
+          >
+            {message}
+          </Text>
+        )}
+      </View>
+      {wide && (
+        <>
+          <Text style={{ width: 64, color: c.foregroundMuted }}>
+            {r.kind === "forgejo" ? "Forgejo" : "Gitea"}
+          </Text>
+          <Text
+            selectable
+            numberOfLines={1}
+            style={{ flex: 2, color: c.foregroundMuted }}
+          >
+            {r.url}
+          </Text>
+        </>
+      )}
+      <View
+        style={{
+          flexDirection: "row",
+          width: 142,
+          justifyContent: "flex-end",
+        }}
+      >
+        <Action
+          label={busy ? "验证中" : "验证"}
+          accessibilityLabel={"验证 " + r.id}
+          disabled={busy}
+          onPress={() => void check()}
+        />
+        <Action
+          label="编辑"
+          accessibilityLabel={"编辑 " + r.id}
+          icon="Pencil"
+          iconOnly
+          onPress={edit}
+        />
+        <Action
+          label="删除"
+          accessibilityLabel={"删除 " + r.id}
+          icon="Trash2"
+          iconOnly
+          onPress={remove}
+        />
+      </View>
     </View>
   );
 }
