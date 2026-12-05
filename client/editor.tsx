@@ -1,9 +1,10 @@
+import { Suggestions, type Candidate } from "./suggestions";
 import { ForgeMarkdown } from "./markdown";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View, ScrollView } from "react-native";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
 import {
   Button,
@@ -62,6 +63,7 @@ export function Editor({
 }) {
   const c = useColors(),
     toast = useToast(),
+    [focused, setFocused] = useState(false),
     [preview, mode] = useState(false),
     [sel, select] = useState({ start: value.length, end: value.length }),
     [requested, requestSelection] = useState<
@@ -73,9 +75,11 @@ export function Editor({
     [choice, choose] = useState(0);
   const input = useRef<React.ElementRef<typeof TextInput>>(null),
     search = useRpc(api.suggest);
+  const anchor = useRef<View>(null),
+    qc = useQueryClient();
   const before = value.slice(0, sel.start),
     match =
-      sel.start === sel.end && !hidden
+      focused && sel.start === sel.end && !hidden && !preview
         ? before.match(/(?:^|[\s（(])([@#])([^\s@#]*)$/u)
         : null;
   const term = useDebounce(match?.[2] || ""),
@@ -86,7 +90,27 @@ export function Editor({
     enabled: !!type && !preview && term === match?.[2],
     queryFn: () => search({ ...target, type: type!, q: term }),
   });
-  const candidates = type && term === match?.[2] ? opts.data || [] : [];
+  const needle = match?.[2] ?? "";
+  let candidates: Candidate[] = term === needle && opts.data ? opts.data : [];
+  if (type && !(term === needle && opts.data)) {
+    for (const prefix of [term, ""]) {
+      if (!needle.startsWith(prefix)) continue;
+      const cached = qc.getQueryData<Candidate[]>([
+        ...cacheKey(target),
+        "suggest",
+        type,
+        prefix,
+      ]);
+      if (cached) {
+        candidates = cached.filter((r) =>
+          (r.insert + " " + r.label)
+            .toLowerCase()
+            .includes(needle.toLowerCase()),
+        );
+        break;
+      }
+    }
+  }
   const add = (f: Attachment) => setFiles((v) => [...v, f]);
   useEffect(() => {
     if (Platform.OS === "web" && !preview)
@@ -209,73 +233,103 @@ export function Editor({
               />
             ))}
           </ScrollView>
-          <Field
-            ref={input}
-            onFocus={onFocus}
-            onBlur={onBlur}
-            multiline
-            editable={!busy}
-            value={value}
-            selection={
-              requested
-                ? {
-                    start: Math.min(value.length, requested.start),
-                    end: Math.min(value.length, requested.end),
-                  }
-                : undefined
-            }
-            onSelectionChange={(e) => {
-              select(e.nativeEvent.selection);
-              requestSelection(undefined);
-            }}
-            onChangeText={(s) => {
-              set(s);
-              hide(false);
-              choose(0);
-            }}
-            onKeyPress={(e) => {
-              const key = e.nativeEvent.key;
-              if (
-                !candidates.length ||
-                (e.nativeEvent as { isComposing?: boolean }).isComposing
-              )
-                return;
-              if (key === "Escape") {
-                hide(true);
-                return;
+          <View ref={anchor} collapsable={false}>
+            <Field
+              ref={input}
+              onFocus={() => {
+                setFocused(true);
+                onFocus?.();
+              }}
+              onBlur={() => {
+                setFocused(false);
+                onBlur?.();
+              }}
+              multiline
+              editable={!busy}
+              value={value}
+              selection={
+                requested
+                  ? {
+                      start: Math.min(value.length, requested.start),
+                      end: Math.min(value.length, requested.end),
+                    }
+                  : undefined
               }
-              if (key === "ArrowDown" || key === "ArrowUp") {
-                e.preventDefault();
-                choose(
-                  (v) =>
-                    (v + (key === "ArrowDown" ? 1 : candidates.length - 1)) %
-                    candidates.length,
-                );
+              onSelectionChange={(e) => {
+                select(e.nativeEvent.selection);
+                requestSelection(undefined);
+              }}
+              onChangeText={(s) => {
+                // Paste and mobile IMEs can send the text before the selection event.
+                const field = input.current as unknown as {
+                  selectionStart?: number;
+                  selectionEnd?: number;
+                } | null;
+                if (
+                  Platform.OS === "web" &&
+                  typeof field?.selectionStart === "number"
+                ) {
+                  select({
+                    start: field.selectionStart,
+                    end: field.selectionEnd ?? field.selectionStart,
+                  });
+                }
+                set(s);
+                hide(false);
+                choose(0);
+              }}
+              onKeyPress={(e) => {
+                const key = e.nativeEvent.key;
+                if (key === "Escape" && type) {
+                  hide(true);
+                  return;
+                }
+                if (
+                  !candidates.length ||
+                  (e.nativeEvent as { isComposing?: boolean }).isComposing
+                )
+                  return;
+
+                if (key === "ArrowDown" || key === "ArrowUp") {
+                  e.preventDefault();
+                  choose(
+                    (v) =>
+                      (v + (key === "ArrowDown" ? 1 : candidates.length - 1)) %
+                      candidates.length,
+                  );
+                }
+                if (key === "Tab" || key === "Enter") {
+                  e.preventDefault();
+                  accept(choice % candidates.length);
+                }
+              }}
+              placeholder="写评论，@ 提及账号，# 引用任务"
+              style={{
+                minHeight: 100,
+                maxHeight: 180,
+                textAlignVertical: "top",
+                borderWidth: 0,
+              }}
+            />
+          </View>
+          {type && (
+            <Suggestions
+              anchor={anchor}
+              type={type}
+              term={needle}
+              rows={candidates}
+              choice={choice % Math.max(1, candidates.length)}
+              accept={accept}
+              status={
+                term !== needle || opts.isFetching
+                  ? "正在搜索…"
+                  : opts.error
+                    ? "搜索失败"
+                    : type === "@"
+                      ? "没有匹配的账号"
+                      : "没有匹配的议题或 PR"
               }
-              if (key === "Tab" || key === "Enter") {
-                e.preventDefault();
-                accept(choice % candidates.length);
-              }
-            }}
-            placeholder="写评论，@ 提及账号，# 引用任务"
-            style={{
-              minHeight: 100,
-              maxHeight: 180,
-              textAlignVertical: "top",
-              borderWidth: 0,
-            }}
-          />
-          {!!candidates.length && (
-            <Row>
-              {candidates.map((o, i) => (
-                <Button
-                  key={o.insert}
-                  label={o.insert + " " + o.label}
-                  active={i === choice}
-                  onPress={() => accept(i)}
-                />
-              ))}
-            </Row>
+            />
           )}
         </>
       )}

@@ -1,3 +1,4 @@
+import { SuggestionHost } from "./suggestions";
 import React, {
   createContext,
   useContext,
@@ -152,7 +153,7 @@ export function MenuHost({ children }: { children: React.ReactNode }) {
         onLayout={() => set(null)}
         style={{ flex: 1, minHeight: 0 }}
       >
-        {children}
+        <SuggestionHost>{children}</SuggestionHost>
         {menu && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 20 }]}>
             <Pressable
