@@ -1,0 +1,193 @@
+import { z } from "zod";
+import { defineRpc } from "@getpaseo/plugin";
+const id = z.number().int().positive(),
+  text = z.string(),
+  body = text.min(1).max(65536);
+export const base = z.object({
+  workspaceId: text.min(1),
+  connection: text.min(1),
+  repo: text.min(1),
+});
+const state = z.enum(["open", "closed"]),
+  kind = z.enum(["issue", "pull"]);
+export const item = z.object({
+  n: id,
+  kind,
+  title: text,
+  body: text,
+  author: text,
+  url: text,
+  state: z.enum(["open", "closed", "merged"]),
+  locked: z.boolean(),
+  labels: text.array(),
+  assignees: text.array(),
+  milestone: z.number(),
+  head: text,
+  branch: text,
+});
+export type Item = z.infer<typeof item>;
+export const event = z.object({
+  id: text,
+  type: text,
+  author: text,
+  at: text,
+  body: text,
+  url: text,
+  target: text,
+  targetUrl: text,
+  commentId: z.number(),
+  reviewId: z.number(),
+  updated: text,
+});
+export type Event = z.infer<typeof event>;
+const milestone = z.object({
+  id,
+  title: text,
+  description: text,
+  state,
+  due: text,
+  open: z.number(),
+  closed: z.number(),
+});
+export type Milestone = z.infer<typeof milestone>;
+const page = z.number().int().min(1).max(100000);
+export const targets = defineRpc({
+  name: "desk.targets",
+  input: z.object({ workspaceId: text }),
+  output: z.object({
+    choices: z.array(base.omit({ workspaceId: true }).extend({ kind: text })),
+    preferred: base.omit({ workspaceId: true }).nullable(),
+  }),
+});
+export const identity = defineRpc({
+  name: "desk.identity",
+  input: base,
+  output: z.object({
+    login: text,
+    write: z.boolean(),
+    archived: z.boolean(),
+    url: text,
+  }),
+});
+export const list = defineRpc({
+  name: "desk.list",
+  input: base.extend({ kind, state, page, q: text, milestone: z.number() }),
+  output: item.array(),
+});
+export const detail = defineRpc({
+  name: "desk.detail",
+  input: base.extend({ n: id, kind }),
+  output: item,
+});
+export const timeline = defineRpc({
+  name: "desk.timeline",
+  input: base.extend({ n: id, page }),
+  output: event.array(),
+});
+export const reviewNotes = defineRpc({
+  name: "desk.review-notes",
+  input: base.extend({ n: id, reviewId: id, page }),
+  output: z.array(
+    z.object({
+      id,
+      path: text,
+      line: z.number(),
+      body: text,
+      author: text,
+      url: text,
+    }),
+  ),
+});
+export const assets = defineRpc({
+  name: "desk.assets",
+  input: base.extend({ cid: id }),
+  output: z.array(z.object({ id, name: text, url: text })),
+});
+export const milestones = defineRpc({
+  name: "desk.milestones",
+  input: base.extend({ page }),
+  output: milestone.array(),
+});
+export const files = defineRpc({
+  name: "desk.files",
+  input: base.extend({ n: id, page }),
+  output: z.array(
+    z.object({
+      path: text,
+      previous: text,
+      added: z.number(),
+      deleted: z.number(),
+    }),
+  ),
+});
+export const diff = defineRpc({
+  name: "desk.diff",
+  input: base.extend({ n: id, path: text, previous: text, head: text }),
+  output: z.object({ patch: text, truncated: z.boolean() }),
+});
+export const suggest = defineRpc({
+  name: "desk.suggest",
+  input: base.extend({ type: z.enum(["@", "#"]), q: text }),
+  output: z.array(z.object({ insert: text, label: text })),
+});
+export const note = z.object({
+  revision: text.optional(),
+  path: text.min(1),
+  old: z.number().int().nonnegative(),
+  line: z.number().int().nonnegative(),
+  body,
+});
+export type Note = z.infer<typeof note>;
+export const command = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("comment"), body }),
+  z.object({ op: z.literal("edit"), cid: id, body, updated: text }),
+  z.object({
+    op: z.literal("link-assets"),
+    cid: id,
+    ids: id.array().min(1).max(100),
+  }),
+  z.object({ op: z.literal("delete"), cid: id, updated: text }),
+  z.object({ op: z.literal("state"), state }),
+  z.object({ op: z.literal("create"), title: body, body: text }),
+  z.object({
+    op: z.literal("assign"),
+    milestone: z.number().int().nonnegative(),
+  }),
+  z.object({
+    op: z.literal("milestone"),
+    id: z.number().int().nonnegative(),
+    title: body,
+    description: text,
+    due: text,
+    state,
+  }),
+  z.object({
+    op: z.literal("review"),
+    head: text.min(1),
+    verdict: z.enum(["COMMENT", "APPROVED", "REQUEST_CHANGES"]),
+    summary: text,
+    notes: note.array().max(100),
+  }),
+  z.object({
+    op: z.literal("attach"),
+    cid: id,
+    file: text.min(1).max(4096),
+    base64: text
+      .max(2796204)
+      .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+      .optional(),
+  }),
+  z.object({
+    op: z.literal("react"),
+    cid: id,
+    emoji: z.enum(["+1", "heart", "hooray"]),
+    remove: z.boolean(),
+  }),
+]);
+export type Command = z.infer<typeof command>;
+export const mutate = defineRpc({
+  name: "desk.change",
+  input: base.extend({ n: id, kind, command }),
+  output: z.object({ id: z.number().optional(), url: text.optional() }),
+});
+export type Target = z.infer<typeof base>;

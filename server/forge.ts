@@ -1,0 +1,507 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { resolve, relative, isAbsolute, basename } from "node:path";
+import type { Connection } from "./config.ts";
+import type { Command, Event, Item, Milestone } from "../shared/contracts.ts";
+type Obj = Record<string, any>;
+const num = (v: unknown) => Number(v) || 0;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const login = (v: Obj | undefined) => str(v?.login) || str(v?.username);
+export function mapItem(o: Obj, kind: Item["kind"]): Item {
+  return {
+    n: o.number,
+    kind,
+    title: o.title,
+    body: str(o.body),
+    author: login(o.user),
+    url: o.html_url,
+    state: o.merged || o.pull_request?.merged ? "merged" : o.state,
+    locked: !!o.is_locked,
+    labels: (o.labels || []).map((l: Obj) => l.name),
+    assignees: (o.assignees || []).map(login),
+    milestone: num(o.milestone?.id),
+    head: str(o.head?.sha),
+    branch: o.head && o.base ? o.base.ref + " ← " + o.head.ref : "",
+  };
+}
+let cachedDiff: { key: string; raw: string; until: number } | undefined;
+function unquoteGitPath(value: string) {
+  if (!value.startsWith('"')) return value.split("\t")[0];
+  return value
+    .trim()
+    .slice(1, -1)
+    .replace(/(?:\\[0-7]{3})+/g, (chunk) =>
+      Buffer.from(
+        chunk
+          .split("\\")
+          .filter(Boolean)
+          .map((v) => parseInt(v, 8)),
+      ).toString(),
+    )
+    .replace(/\\(["\\])/g, "$1");
+}
+export function filePatch(raw: string, path: string, previous: string) {
+  const chunks = raw.split(/^diff --git /m).slice(1);
+  const block = chunks.find(
+    (b) =>
+      b
+        .split("\n@@")[0]
+        .split("\n")
+        .some(
+          (line) =>
+            (line.startsWith("+++ ") &&
+              unquoteGitPath(line.slice(4)) === "b/" + path) ||
+            (line.startsWith("--- ") &&
+              unquoteGitPath(line.slice(4)) === "a/" + path &&
+              b.includes("\n+++ /dev/null")),
+        ) ||
+      b.startsWith("a/" + (previous || path) + " b/" + path + "\n") ||
+      b.includes("\n+++ b/" + path + "\n") ||
+      (b.includes("\n--- a/" + path + "\n") && b.includes("\n+++ /dev/null")),
+  );
+  if (!block)
+    return {
+      patch: "未找到可定位的文本差异（文件可能为二进制或路径经过转义）。",
+      truncated: true,
+    };
+  const start = block.indexOf("\n@@ ");
+  if (start < 0) return { patch: block.slice(0, 4000), truncated: true };
+  const lines = block.slice(start + 1).split("\n");
+  return {
+    patch: lines.slice(0, 1500).join("\n").slice(0, 180000),
+    truncated: lines.length > 1500 || block.length > 180000,
+  };
+}
+export class Forge {
+  private readonly root: string;
+  private readonly c: Connection;
+  constructor(c: Connection, repo: string) {
+    this.c = c;
+    this.root = "/repos/" + repo.split("/").map(encodeURIComponent).join("/");
+  }
+  private async call(
+    path: string,
+    method = "GET",
+    data?: unknown,
+    raw = false,
+  ): Promise<any> {
+    const token = this.c.tokenEnv ? process.env[this.c.tokenEnv] : this.c.token;
+    if (!token) throw Error("连接缺少凭据。");
+    const form = data instanceof FormData;
+    const res = await fetch(this.c.url.replace(/\/$/, "") + "/api/v1" + path, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(25000),
+      headers: {
+        Authorization: "token " + token,
+        ...(data !== undefined && !form
+          ? { "Content-Type": "application/json" }
+          : {}),
+      },
+      body: data === undefined ? undefined : form ? data : JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const reason: Record<number, string> = {
+        401: "令牌失效，请更新 daemon 的连接凭据。",
+        403: "当前账号或令牌无权执行此操作。",
+        404: "资源不存在或当前账号不可见。",
+        409: "远端状态冲突，请刷新。",
+        422: "请检查提交的字段及当前条目状态。",
+        429: "请求已限流，请稍后重试。",
+      };
+      throw Error(
+        "Forge " +
+          method +
+          " 请求失败（HTTP " +
+          res.status +
+          "）。" +
+          (reason[res.status] || ""),
+      );
+    }
+    if (raw) {
+      if (num(res.headers.get("content-length")) > 12_000_000) {
+        await res.body?.cancel();
+        throw Error("差异超过读取上限，请打开原网页。");
+      }
+      const reader = res.body!.getReader(),
+        parts: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 12_000_000) {
+          await reader.cancel();
+          throw Error("差异超过读取上限，请打开原网页。");
+        }
+        parts.push(value);
+      }
+      return Buffer.concat(parts).toString("utf8");
+    }
+    const text = await res.text();
+    return text ? (JSON.parse(text) ?? []) : [];
+  }
+  private req(path: string, method = "GET", data?: unknown) {
+    return this.call(this.root + path, method, data);
+  }
+  async identity() {
+    const [user, repo] = await Promise.all([this.call("/user"), this.req("")]);
+    return {
+      login: login(user),
+      write: !!(repo.permissions?.push || repo.permissions?.admin),
+      archived: !!repo.archived,
+      url: repo.html_url,
+    };
+  }
+  async list(
+    kind: Item["kind"],
+    state: string,
+    page: number,
+    q: string,
+    milestone: number,
+  ) {
+    const number = q.trim().match(/^#?(\d+)$/);
+    if (number) {
+      if (page !== 1) return [];
+      let o;
+      try {
+        o = await this.req("/issues/" + number[1]);
+      } catch (e) {
+        if (String(e).includes("HTTP 404")) return [];
+        throw e;
+      }
+      if (
+        !!o.pull_request !== (kind === "pull") ||
+        o.state !== state ||
+        (milestone && o.milestone?.id !== milestone)
+      )
+        return [];
+      return [mapItem(o, kind)];
+    }
+    const params = new URLSearchParams({
+      type: kind === "pull" ? "pulls" : "issues",
+      state,
+      page: String(page),
+      limit: "30",
+      q,
+    });
+    if (milestone) params.set("milestones", String(milestone));
+    const rows = await this.req("/issues?" + params);
+    return rows.map((o: Obj) => mapItem(o, kind)) as Item[];
+  }
+  async item(n: number, kind: Item["kind"]) {
+    return mapItem(
+      await this.req("/" + (kind === "pull" ? "pulls" : "issues") + "/" + n),
+      kind,
+    );
+  }
+  async timeline(n: number, page: number): Promise<Event[]> {
+    const rows = await this.req(
+      "/issues/" + n + "/timeline?page=" + page + "&limit=50",
+    );
+    return rows.map((o: Obj) => ({
+      id: o.type + ":" + o.id,
+      type: str(o.type),
+      author: login(o.user),
+      at: str(o.created_at),
+      body: str(o.body),
+      url: str(o.html_url),
+      target:
+        str(o.ref_issue?.title) ||
+        str(o.label?.name) ||
+        str(o.milestone?.title) ||
+        login(o.assignee) ||
+        str(o.new_title) ||
+        str(o.ref_commit_sha),
+      targetUrl: str(o.ref_issue?.html_url),
+      commentId: o.type === "comment" ? num(o.id) : 0,
+      reviewId: num(o.review_id),
+      updated: str(o.updated_at),
+    }));
+  }
+  async reviewNotes(n: number, reviewId: number, page: number) {
+    return (
+      await this.req(
+        "/pulls/" +
+          n +
+          "/reviews/" +
+          reviewId +
+          "/comments?limit=50&page=" +
+          page,
+      )
+    ).map((o: Obj) => ({
+      id: o.id,
+      path: str(o.path),
+      line: num(o.position) || num(o.original_position),
+      body: str(o.body),
+      author: login(o.user),
+      url: str(o.html_url),
+    }));
+  }
+  async assets(cid: number) {
+    return (await this.req("/issues/comments/" + cid + "/assets")).map(
+      (o: Obj) => ({
+        id: o.id,
+        name: str(o.name),
+        url: str(o.browser_download_url),
+      }),
+    );
+  }
+  async milestones(page: number): Promise<Milestone[]> {
+    return (await this.req("/milestones?state=all&limit=50&page=" + page)).map(
+      (o: Obj) => ({
+        id: o.id,
+        title: o.title,
+        description: str(o.description),
+        due: str(o.due_on).slice(0, 10),
+        state: o.state,
+        open: num(o.open_issues),
+        closed: num(o.closed_issues),
+      }),
+    );
+  }
+  async files(n: number, page: number) {
+    return (await this.req("/pulls/" + n + "/files?limit=30&page=" + page)).map(
+      (o: Obj) => ({
+        path: o.filename,
+        previous: str(o.previous_filename),
+        added: num(o.additions),
+        deleted: num(o.deletions),
+      }),
+    );
+  }
+  private async checkHead(n: number, head: string) {
+    if ((await this.item(n, "pull")).head !== head)
+      throw Error("PR 已有新提交，请刷新差异并重新定位行评。");
+  }
+  async diff(n: number, path: string, previous: string, head: string) {
+    await this.checkHead(n, head);
+    const key = JSON.stringify([this.c.id, this.c.url, this.root, n, head]);
+    if (cachedDiff?.key === key && Date.now() < cachedDiff.until)
+      return filePatch(cachedDiff.raw, path, previous);
+    const raw = await this.call(
+      this.root + "/pulls/" + n + ".diff",
+      "GET",
+      undefined,
+      true,
+    );
+    await this.checkHead(n, head);
+    cachedDiff = { key, raw, until: Date.now() + 30000 };
+    return filePatch(raw, path, previous);
+  }
+  async suggest(type: "@" | "#", q: string) {
+    if (type === "@") {
+      const result = await this.call(
+        "/users/search?limit=10&q=" + encodeURIComponent(q),
+      );
+      return (result.data || []).map((o: Obj) => ({
+        insert: "@" + o.login,
+        label: o.full_name || o.login,
+      }));
+    }
+    const clean = q.trim();
+    if (/^\d+$/.test(clean)) {
+      try {
+        const row = await this.req("/issues/" + clean);
+        return [
+          {
+            insert: "#" + row.number,
+            label: (row.pull_request ? "PR" : "Issue") + " · " + row.title,
+          },
+        ];
+      } catch {
+        /* Continue with title search. */
+      }
+    }
+    const rows = await this.req(
+      "/issues?state=all&limit=12&q=" + encodeURIComponent(q),
+    );
+    return rows.map((o: Obj) => ({
+      insert: "#" + o.number,
+      label: (o.pull_request ? "PR" : "Issue") + " · " + o.title,
+    }));
+  }
+  async change(
+    n: number,
+    kind: Item["kind"],
+    cmd: Command,
+    cwd?: string,
+  ): Promise<{ id?: number; url?: string }> {
+    const issue = "/issues/" + n,
+      pr = "/pulls/" + n;
+    if ("cid" in cmd) {
+      const current = await this.req("/issues/comments/" + cmd.cid);
+      const parent = current.issue_url || current.pull_request_url;
+      if (!parent || !new URL(parent).pathname.endsWith("/" + n))
+        throw Error("评论与当前条目不符。");
+      if ("updated" in cmd && cmd.updated && current.updated_at !== cmd.updated)
+        throw Error("评论已变更，请刷新后重新编辑。");
+    }
+    switch (cmd.op) {
+      case "create": {
+        const row = await this.req("/issues", "POST", {
+          title: cmd.title,
+          body: cmd.body,
+        });
+        return { id: row.number };
+      }
+      case "comment": {
+        const row = await this.req(issue + "/comments", "POST", {
+          body: cmd.body,
+        });
+        return { id: row.id, url: row.html_url };
+      }
+      case "edit":
+        await this.req("/issues/comments/" + cmd.cid, "PATCH", {
+          body: cmd.body,
+        });
+        break;
+      case "link-assets": {
+        const assets = await this.assets(cmd.cid),
+          chosen = assets.filter((asset: { id: number }) =>
+            cmd.ids.includes(asset.id),
+          );
+        const current = await this.req("/issues/comments/" + cmd.cid);
+        let body = str(current.body);
+        for (const a of chosen) {
+          const url = new URL(a.url, this.c.url);
+          if (
+            url.origin !== new URL(this.c.url).origin ||
+            url.username ||
+            url.password
+          )
+            throw Error(
+              "附件已上传。请检查服务器 ROOT_URL 与连接地址，随后重试写入链接。",
+            );
+          const href = url.href.replace(/[()<>]/g, (ch) =>
+            encodeURIComponent(ch).replace("(", "%28").replace(")", "%29"),
+          );
+          if (body.includes("(" + href + ")")) continue;
+          const label = a.name.replace(/[\[\]\\]/g, "_");
+          body +=
+            "\n\n" +
+            (/\.(png|gif|jpe?g|webp|avif)$/i.test(a.name) ? "!" : "") +
+            "[" +
+            label +
+            "](" +
+            href +
+            ")";
+        }
+        if (body !== current.body)
+          await this.req("/issues/comments/" + cmd.cid, "PATCH", { body });
+        break;
+      }
+      case "delete":
+        await this.req("/issues/comments/" + cmd.cid, "DELETE");
+        break;
+      case "state": {
+        const latest = await this.item(n, kind);
+        if (latest.state === "merged") throw Error("PR 已合并。");
+        if (latest.state === cmd.state) break;
+        await this.req(kind === "pull" ? pr : issue, "PATCH", {
+          state: cmd.state,
+        });
+        break;
+      }
+      case "assign":
+        await this.req(kind === "pull" ? pr : issue, "PATCH", {
+          milestone: cmd.milestone,
+        });
+        break;
+      case "milestone": {
+        const row = await this.req(
+          "/milestones" + (cmd.id ? "/" + cmd.id : ""),
+          cmd.id ? "PATCH" : "POST",
+          {
+            title: cmd.title,
+            description: cmd.description,
+            state: cmd.state,
+            due_on: cmd.due ? cmd.due + "T00:00:00Z" : null,
+          },
+        );
+        return { id: row.id };
+      }
+      case "review":
+        await this.checkHead(n, cmd.head);
+        await this.req(pr + "/reviews", "POST", {
+          commit_id: cmd.head,
+          event: cmd.verdict,
+          body: cmd.summary,
+          comments: cmd.notes.map((x) => ({
+            path: x.path,
+            old_position: x.old,
+            new_position: x.line,
+            body: x.body,
+          })),
+        });
+        break;
+      case "react":
+        await this.req(
+          "/issues/comments/" + cmd.cid + "/reactions",
+          cmd.remove ? "DELETE" : "POST",
+          { content: cmd.emoji },
+        );
+        break;
+      case "attach": {
+        let bytes: Uint8Array<ArrayBuffer>;
+        let filename: string;
+        if (cmd.base64 !== undefined) {
+          if (
+            [".", ".."].includes(cmd.file) ||
+            cmd.file !== basename(cmd.file) ||
+            cmd.file.includes("\\")
+          )
+            throw Error("无效的附件名。");
+          bytes = new Uint8Array(Buffer.from(cmd.base64, "base64"));
+          filename = cmd.file;
+        } else {
+          if (
+            !cwd ||
+            isAbsolute(cmd.file) ||
+            cmd.file.split(/[\\/]/).some((p) => p.startsWith("."))
+          )
+            throw Error("请选择工作区内的普通可见文件。");
+          const root = await realpath(cwd),
+            path = await realpath(resolve(root, cmd.file)),
+            rel = relative(root, path);
+          if (
+            !rel ||
+            rel.startsWith("..") ||
+            isAbsolute(rel) ||
+            rel.split(/[\\/]/).some((p) => p.startsWith("."))
+          )
+            throw Error("附件必须在当前工作区内。");
+          const info = await stat(path);
+          if (!info.isFile() || info.size > 10 * 1024 * 1024)
+            throw Error("附件必须是 10 MiB 以内的普通文件。");
+          bytes = new Uint8Array(await readFile(path));
+          filename = basename(path);
+        }
+        const data = new FormData();
+        data.set(
+          "attachment",
+          new Blob([bytes], {
+            type:
+              (
+                {
+                  png: "image/png",
+                  jpg: "image/jpeg",
+                  jpeg: "image/jpeg",
+                  webp: "image/webp",
+                  gif: "image/gif",
+                } as Record<string, string>
+              )[filename.split(".").pop()!.toLowerCase()] ||
+              "application/octet-stream",
+          }),
+          filename,
+        );
+        const row = await this.req(
+          "/issues/comments/" + cmd.cid + "/assets",
+          "POST",
+          data,
+        );
+        return { id: row.id, url: row.browser_download_url };
+      }
+    }
+    return {};
+  }
+}

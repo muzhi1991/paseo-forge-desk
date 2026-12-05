@@ -1,0 +1,282 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Platform, View } from "react-native";
+import { Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useQuery } from "@tanstack/react-query";
+import * as api from "../shared/contracts";
+import {
+  Button,
+  Field,
+  Row,
+  Txt,
+  useColors,
+  useDebounce,
+  cacheKey,
+} from "./ui";
+import { bindFiles, pickFiles, type Attachment } from "./attachment";
+const tools = [
+  ["B", "**", "**"],
+  ["斜体", "*", "*"],
+  ["标题", "### ", ""],
+  ["引用", "> ", ""],
+  ["代码", "`", "`"],
+  ["链接", "[", "](https://)"],
+  ["列表", "- ", ""],
+  ["任务", "- [ ] ", ""],
+  ["表格", "\n| A | B |\n|---|---|\n| ", " | |\n"],
+  ["公式", "$", "$"],
+];
+export function Editor({
+  target,
+  value,
+  set,
+  editing,
+  busy,
+  onCancel,
+  onSend,
+  onState,
+  stateLabel,
+  files,
+  setFiles,
+  focusKey,
+}: {
+  target: api.Target;
+  value: string;
+  set: (s: string) => void;
+  editing?: boolean;
+  busy: boolean;
+  onCancel?: () => void;
+  onSend: () => void;
+  onState?: () => void;
+  stateLabel?: string;
+  files: Attachment[];
+  setFiles: React.Dispatch<React.SetStateAction<Attachment[]>>;
+  focusKey?: number;
+}) {
+  const c = useColors(),
+    toast = useToast(),
+    [preview, mode] = useState(false),
+    [sel, select] = useState({ start: value.length, end: value.length }),
+    [requested, requestSelection] = useState<
+      { start: number; end: number } | undefined
+    >(),
+    [path, pathSet] = useState(""),
+    [pathOpen, pathShow] = useState(false),
+    [hidden, hide] = useState(false),
+    [choice, choose] = useState(0);
+  const input = useRef<React.ElementRef<typeof TextInput>>(null),
+    search = useRpc(api.suggest);
+  const before = value.slice(0, sel.start),
+    match =
+      sel.start === sel.end && !hidden
+        ? before.match(/(?:^|[\s（(])([@#])([^\s@#]*)$/u)
+        : null;
+  const term = useDebounce(match?.[2] || ""),
+    type = match?.[1] as "@" | "#" | undefined;
+  const opts = useQuery({
+    queryKey: [...cacheKey(target), "suggest", type, term],
+    enabled: !!type && !preview && term === match?.[2],
+    queryFn: () => search({ ...target, type: type!, q: term }),
+  });
+  const candidates = type && term === match?.[2] ? opts.data || [] : [];
+  const add = (f: Attachment) => setFiles((v) => [...v, f]);
+  useEffect(() => {
+    if (Platform.OS === "web" && !preview)
+      return bindFiles(input.current, add, (s) => toast.error(s));
+  }, [preview, setFiles]);
+  useEffect(() => {
+    if (!focusKey) return;
+    mode(false);
+    const t = setTimeout(() => {
+      move({ start: value.length, end: value.length });
+      input.current?.focus();
+    }, 20);
+    return () => clearTimeout(t);
+  }, [focusKey]);
+  function move(s: { start: number; end: number }) {
+    select(s);
+    requestSelection(s);
+  }
+  function insert(
+    left: string,
+    right: string,
+    start = sel.start,
+    end = sel.end,
+  ) {
+    const text = value.slice(start, end);
+    set(value.slice(0, start) + left + text + right + value.slice(end));
+    move({
+      start: start + left.length,
+      end: start + left.length + text.length,
+    });
+    input.current?.focus();
+  }
+  function accept(index: number) {
+    const hit = candidates[index];
+    if (!match || !hit) return;
+    const start = sel.start - match[2].length - 1;
+    set(value.slice(0, start) + hit.insert + " " + value.slice(sel.end));
+    const pos = start + hit.insert.length + 1;
+    move({ start: pos, end: pos });
+    hide(true);
+    input.current?.focus();
+  }
+  return (
+    <View
+      style={{
+        gap: 7,
+        borderWidth: 1,
+        borderRadius: 6,
+        borderColor: c.border,
+        padding: 9,
+        backgroundColor: c.surface0,
+      }}
+    >
+      <Row>
+        <Button label="撰写" active={!preview} onPress={() => mode(false)} />
+        <Button label="预览" active={preview} onPress={() => mode(true)} />
+      </Row>
+      {preview ? (
+        <Markdown>{value || "尚无内容"}</Markdown>
+      ) : (
+        <>
+          <Row>
+            {tools.map(([label, l, r]) => (
+              <Button key={label} label={label} onPress={() => insert(l, r)} />
+            ))}
+          </Row>
+          <Field
+            ref={input}
+            multiline
+            editable={!busy}
+            value={value}
+            selection={
+              requested
+                ? {
+                    start: Math.min(value.length, requested.start),
+                    end: Math.min(value.length, requested.end),
+                  }
+                : undefined
+            }
+            onSelectionChange={(e) => {
+              select(e.nativeEvent.selection);
+              requestSelection(undefined);
+            }}
+            onChangeText={(s) => {
+              set(s);
+              hide(false);
+              choose(0);
+            }}
+            onKeyPress={(e) => {
+              const key = e.nativeEvent.key;
+              if (
+                !candidates.length ||
+                (e.nativeEvent as { isComposing?: boolean }).isComposing
+              )
+                return;
+              if (key === "Escape") {
+                hide(true);
+                return;
+              }
+              if (key === "ArrowDown" || key === "ArrowUp") {
+                e.preventDefault();
+                choose(
+                  (v) =>
+                    (v + (key === "ArrowDown" ? 1 : candidates.length - 1)) %
+                    candidates.length,
+                );
+              }
+              if (key === "Tab" || key === "Enter") {
+                e.preventDefault();
+                accept(choice % candidates.length);
+              }
+            }}
+            placeholder="写评论，@ 提及账号，# 引用任务"
+            style={{ minHeight: 94, textAlignVertical: "top" }}
+          />
+          {!!candidates.length && (
+            <Row>
+              {candidates.map((o, i) => (
+                <Button
+                  key={o.insert}
+                  label={o.insert + " " + o.label}
+                  active={i === choice}
+                  onPress={() => accept(i)}
+                />
+              ))}
+            </Row>
+          )}
+        </>
+      )}
+      <Row>
+        <Button
+          label="添加附件"
+          disabled={busy}
+          onPress={() => {
+            if (
+              Platform.OS !== "web" ||
+              !pickFiles(input.current, add, (s) => toast.error(s))
+            )
+              pathShow(true);
+          }}
+        />
+        <Button
+          label="工作区文件"
+          disabled={busy}
+          onPress={() => pathShow(!pathOpen)}
+        />
+      </Row>
+      {pathOpen && (
+        <>
+          <Field
+            placeholder="相对于当前工作区的文件路径"
+            value={path}
+            onChangeText={pathSet}
+          />
+          <Button
+            label="加入附件"
+            disabled={!path.trim()}
+            onPress={() => {
+              add({ name: path.trim() });
+              pathSet("");
+              pathShow(false);
+            }}
+          />
+        </>
+      )}
+      {files.map((f, i) => (
+        <Row key={i}>
+          <Txt>{f.name}</Txt>
+          <Button
+            label="移除"
+            disabled={busy}
+            onPress={() => setFiles((v) => v.filter((_, j) => i !== j))}
+          />
+        </Row>
+      ))}
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          flexWrap: "wrap",
+          gap: 6,
+        }}
+      >
+        {onCancel && <Button label="取消" disabled={busy} onPress={onCancel} />}
+        {onState && (
+          <Button
+            label={(value.trim() || files.length ? "评论并" : "") + stateLabel}
+            disabled={busy}
+            onPress={onState}
+          />
+        )}
+        <Button
+          label={editing ? "保存修改" : "发表评论"}
+          active
+          disabled={busy || (!value.trim() && (editing || !files.length))}
+          onPress={onSend}
+        />
+      </View>
+    </View>
+  );
+}
