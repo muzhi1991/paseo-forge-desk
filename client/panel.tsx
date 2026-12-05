@@ -1,8 +1,9 @@
 import { MenuHost } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import {
+  Icon,
   ScrollView,
   Markdown,
   useToast,
@@ -28,7 +29,7 @@ import {
   cacheKey,
 } from "./ui";
 import { Review } from "./review";
-import { Discussion } from "./discussion";
+import { Discussion, type TimelineNavigation } from "./discussion";
 const persisted = z.object({
   selectionScope: z.string().optional(),
   connection: z.string(),
@@ -304,6 +305,36 @@ function Desk({
       void refresh();
     }
   }
+  const detailScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const timelineNav = useRef<TimelineNavigation>(null);
+  const [jumping, setJumping] = useState(false);
+  const jumpToken = useRef(0);
+  useEffect(() => {
+    setJumping(false);
+    return () => {
+      jumpToken.current++;
+    };
+  }, [selected?.n, selected?.kind, view]);
+  async function jumpToEnd() {
+    const token = ++jumpToken.current;
+    const current = () => token === jumpToken.current;
+    setJumping(true);
+    try {
+      await timelineNav.current?.loadToEnd(current);
+      if (current())
+        requestAnimationFrame(() => {
+          if (current()) detailScroll.current?.scrollToEnd({ animated: true });
+        });
+    } catch (e) {
+      if (current()) toast.error(String(e));
+    } finally {
+      if (current()) setJumping(false);
+    }
+  }
+  function goBack() {
+    select(null);
+    setHideList(false);
+  }
   const writable = who.data?.write && !who.data.archived;
   const newMs: api.Milestone = {
     id: 0,
@@ -330,10 +361,7 @@ function Desk({
         label="返回列表"
         icon="ChevronLeft"
         iconOnly={!wide}
-        onPress={() => {
-          select(null);
-          setHideList(false);
-        }}
+        onPress={goBack}
       />
       {!wide && (
         <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
@@ -369,29 +397,66 @@ function Desk({
       contentContainerStyle={{ gap: 8, padding: 5 }}
     >
       {!wide && (
-        <Row>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
           {repoControl}
           <Txt muted size={12}>
             {who.data?.login}
           </Txt>
-        </Row>
+        </View>
       )}
-      <Row>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderColor: c.border,
+        }}
+      >
         {(["issue", "pull", "milestone"] as const).map((m, i) => (
-          <Button
+          <Pressable
             key={m}
-            label={["议题", "PR", "里程碑"][i]}
-            active={mode === m}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mode === m }}
             onPress={() => {
               setMode(m);
               setPage(1);
               setFilter(0);
               select(null);
             }}
-          />
+            style={{
+              alignItems: "center",
+              justifyContent: "center",
+              paddingHorizontal: 10,
+              minHeight: 40,
+              borderBottomWidth: 2,
+              borderColor: mode === m ? c.accent : "transparent",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: mode === m ? "600" : "400",
+                color: mode === m ? c.foreground : c.foregroundMuted,
+              }}
+            >
+              {["议题", "PR", "里程碑"][i]}
+            </Text>
+          </Pressable>
         ))}
-        <Button label="刷新" onPress={() => void refresh()} />
-      </Row>
+        <View style={{ flex: 1 }} />
+        <Action
+          label="刷新"
+          icon="RefreshCw"
+          iconOnly
+          onPress={() => void refresh()}
+        />
+      </View>
       {mode === "milestone" ? (
         <>
           {writable && (
@@ -439,26 +504,71 @@ function Desk({
         </>
       ) : (
         <>
-          <Field
-            placeholder="按标题查找任务"
-            value={search}
-            onChangeText={(s) => {
-              setSearch(s);
-              setPage(1);
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 6,
+              alignItems: "center",
+              paddingHorizontal: 8,
+              borderRadius: 6,
+              backgroundColor: c.surface1,
             }}
-          />
+          >
+            <Icon name="Search" size={15} color={c.foregroundMuted} />
+            <Field
+              placeholder="搜索标题或 #编号"
+              value={search}
+              onChangeText={(s) => {
+                setSearch(s);
+                setPage(1);
+              }}
+              style={{
+                flex: 1,
+                borderWidth: 0,
+                paddingVertical: 6,
+                backgroundColor: "transparent",
+              }}
+            />
+          </View>
           <Row>
-            {(["open", "closed"] as const).map((s) => (
-              <Button
-                key={s}
-                label={s === "open" ? "开放" : "已关闭"}
-                active={state === s}
-                onPress={() => {
-                  setState(s);
-                  setPage(1);
-                }}
-              />
-            ))}
+            <View
+              style={{
+                flexDirection: "row",
+                alignSelf: "flex-start",
+                borderRadius: 6,
+                padding: 2,
+                backgroundColor: c.surface1,
+              }}
+            >
+              {(["open", "closed"] as const).map((s) => (
+                <Pressable
+                  key={s}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: state === s }}
+                  onPress={() => {
+                    setState(s);
+                    setPage(1);
+                  }}
+                  style={{
+                    paddingHorizontal: 12,
+                    minHeight: 30,
+                    justifyContent: "center",
+                    borderRadius: 4,
+                    backgroundColor: state === s ? c.surface2 : "transparent",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: state === s ? "600" : "400",
+                      color: state === s ? c.foreground : c.foregroundMuted,
+                    }}
+                  >
+                    {s === "open" ? "开放" : "已关闭"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
             {filter > 0 && (
               <Button
                 label="清除里程碑筛选"
@@ -472,14 +582,49 @@ function Desk({
           {rows.isFetching && <Txt muted>加载中…</Txt>}
           {rows.error && <Txt>{String(rows.error)}</Txt>}
           {rows.data?.length === 0 && <Txt muted>没有符合条件的条目</Txt>}
-          {rows.data?.map((row) => (
-            <Button
-              key={row.n}
-              active={selected?.n === row.n}
-              label={"#" + row.n + "  " + row.title}
-              onPress={() => choose(row.n, row.kind)}
-            />
-          ))}
+          <View>
+            {rows.data?.map((row) => (
+              <Pressable
+                key={row.n}
+                accessibilityRole="button"
+                accessibilityLabel={"#" + row.n + " " + row.title}
+                onPress={() => choose(row.n, row.kind)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  gap: 10,
+                  alignItems: "baseline",
+                  paddingVertical: 11,
+                  paddingHorizontal: 4,
+                  borderBottomWidth: 1,
+                  borderColor: c.border,
+                  backgroundColor:
+                    pressed || selected?.n === row.n
+                      ? c.surface1
+                      : "transparent",
+                })}
+              >
+                <Text
+                  style={{
+                    color: c.foregroundMuted,
+                    fontSize: 12,
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  #{row.n}
+                </Text>
+                <Text
+                  style={{
+                    flex: 1,
+                    color: c.foreground,
+                    fontSize: 14,
+                    lineHeight: 21,
+                  }}
+                >
+                  {row.title}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           <Pages page={page} next={!!rows.data?.length} set={setPage} />
         </>
       )}
@@ -522,6 +667,7 @@ function Desk({
           >
             {wide && navigation}
             <ScrollView
+              ref={detailScroll}
               key={selected.kind + selected.n}
               keyboardShouldPersistTaps="handled"
               style={{ flex: 1 }}
@@ -539,7 +685,8 @@ function Desk({
               {item && who.data && (
                 <>
                   <Txt bold size={wide ? 20 : 17}>
-                    {item.title} #{item.n}
+                    <Text style={{ color: c.accent }}>#{item.n}</Text>{" "}
+                    {item.title}
                   </Txt>
                   <Txt muted>
                     {
@@ -565,22 +712,28 @@ function Desk({
                         onPress={() => setView("files")}
                       />
                     )}
-                    {!writable && item.milestone > 0 && (
-                      <Txt muted>里程碑 #{item.milestone}</Txt>
-                    )}
-                    {writable && (
+                    {writable ? (
                       <Action
                         icon="Milestone"
                         label={
-                          item.milestone
-                            ? "里程碑 #" + item.milestone
-                            : "设置里程碑"
+                          "里程碑 · " +
+                          (item.milestoneTitle ||
+                            (item.milestone ? "#" + item.milestone : "未设置"))
                         }
-                        onPress={() => setAssign(!assign)}
+                        onPress={() => {
+                          setMsPage(1);
+                          setAssign(!assign);
+                        }}
                       />
+                    ) : (
+                      <Txt muted>
+                        里程碑 ·{" "}
+                        {item.milestoneTitle ||
+                          (item.milestone ? "#" + item.milestone : "未设置")}
+                      </Txt>
                     )}
                   </Row>
-                  {assign && (
+                  {assign && writable && (
                     <View>
                       <Button
                         label="移除里程碑"
@@ -635,6 +788,7 @@ function Desk({
                     <>
                       <Markdown>{item.body}</Markdown>
                       <Discussion
+                        navigationRef={timelineNav}
                         target={target}
                         item={item}
                         who={who.data}
@@ -652,6 +806,41 @@ function Desk({
                 </>
               )}
             </ScrollView>
+            {!wide && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  borderTopWidth: 1,
+                  borderColor: c.border,
+                  backgroundColor: c.surface0,
+                }}
+              >
+                <Action label="返回列表" icon="ChevronLeft" onPress={goBack} />
+                <View style={{ flex: 1, alignItems: "center" }}>
+                  <Txt muted size={12}>
+                    #{selected.n}
+                  </Txt>
+                </View>
+                <Action
+                  label="回到顶部"
+                  icon="ArrowUpToLine"
+                  iconOnly
+                  onPress={() => {
+                    jumpToken.current++;
+                    setJumping(false);
+                    detailScroll.current?.scrollTo({ y: 0, animated: true });
+                  }}
+                />
+                <Action
+                  label={jumping ? "加载讨论中" : "跳到底部"}
+                  icon={jumping ? "Loader" : "ArrowDownToLine"}
+                  iconOnly
+                  disabled={jumping}
+                  onPress={() => void jumpToEnd()}
+                />
+              </View>
+            )}
           </View>
         )}
       </View>

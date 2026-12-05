@@ -26,6 +26,7 @@ export function mapItem(o: Obj, kind: Item["kind"]): Item {
     labels: (o.labels || []).map((l: Obj) => l.name),
     assignees: (o.assignees || []).map(login),
     milestone: num(o.milestone?.id),
+    milestoneTitle: str(o.milestone?.title),
     head: str(o.head?.sha),
     branch: o.head && o.base ? o.base.ref + " ← " + o.head.ref : "",
   };

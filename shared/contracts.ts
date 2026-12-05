@@ -22,6 +22,7 @@ export const item = z.object({
   labels: text.array(),
   assignees: text.array(),
   milestone: z.number(),
+  milestoneTitle: text.optional(),
   head: text,
   branch: text,
 });

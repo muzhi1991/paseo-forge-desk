@@ -1,6 +1,6 @@
 import { ActionMenu } from "./menu";
 import { uncertainWrite } from "./ui";
-import React, { useRef, useState } from "react";
+import React, { useImperativeHandle, useRef, useState } from "react";
 import { View, Text } from "react-native";
 import {
   Icon,
@@ -35,7 +35,11 @@ const labels: Record<string, [string, string]> = {
   review_request: ["User", "请求审查"],
   merge_pull: ["GitMerge", "合并了 PR"],
 };
+export type TimelineNavigation = {
+  loadToEnd: (stillCurrent: () => boolean) => Promise<void>;
+};
 export function Discussion({
+  navigationRef,
   target,
   item,
   who,
@@ -45,6 +49,7 @@ export function Discussion({
 }: {
   target: api.Target;
   item: api.Item;
+  navigationRef: React.Ref<TimelineNavigation>;
   who: Who;
   draft: string;
   save: (v: string) => void;
@@ -83,6 +88,24 @@ export function Discussion({
       getNextPageParam: (last, all) =>
         last.length > 0 ? all.length + 1 : undefined,
     });
+  useImperativeHandle(navigationRef, () => ({
+    async loadToEnd(stillCurrent) {
+      let result = q;
+      if (!result.data)
+        result = await q.fetchNextPage({ cancelRefetch: false });
+      while (stillCurrent() && result.hasNextPage && !result.error) {
+        const last = result.data?.pages.at(-1)?.at(-1)?.id;
+        result = await q.fetchNextPage({ cancelRefetch: false });
+        if (
+          last &&
+          last === result.data?.pages.at(-1)?.at(-1)?.id &&
+          result.hasNextPage
+        )
+          throw Error("时间线分页没有前进，请刷新后重试。");
+      }
+      if (result.error) throw result.error;
+    },
+  }));
   const entries = Array.from(
     new Map((q.data?.pages.flat() || []).map((e) => [e.id, e])).values(),
   );
