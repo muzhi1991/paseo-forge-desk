@@ -1,7 +1,13 @@
 import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { ActionMenu } from "./menu";
 import { uncertainWrite } from "./ui";
-import React, { useImperativeHandle, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { View, Text } from "react-native";
 import { Icon, copyText, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -34,6 +40,8 @@ export type TimelineNavigation = {
   loadToEnd: (stillCurrent: () => boolean) => Promise<void>;
 };
 export function Discussion({
+  anchor,
+  scrollToComment,
   navigationRef,
   onReplyFocus,
   onReplyBlur,
@@ -46,6 +54,8 @@ export function Discussion({
 }: {
   target: api.Target;
   item: api.Item;
+  anchor: { id: number } | null;
+  scrollToComment: (y: number) => void;
   navigationRef: React.Ref<TimelineNavigation>;
   onReplyFocus: () => void;
   onReplyBlur: () => void;
@@ -113,6 +123,39 @@ export function Discussion({
       ),
     [q.data],
   );
+  const rootY = useRef<number | null>(null),
+    rowY = useRef(new Map<number, number>());
+  const handled = useRef<typeof anchor>(null);
+  const [highlight, setHighlight] = useState<typeof anchor>(null);
+  function locate() {
+    if (!anchor || handled.current === anchor || rootY.current === null) return;
+    const y = rowY.current.get(anchor.id);
+    if (y === undefined) return;
+    handled.current = anchor;
+    scrollToComment(rootY.current + y);
+    setHighlight(anchor);
+  }
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(null), 2200);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+  useEffect(() => {
+    if (!anchor || handled.current === anchor || !q.data) return;
+    if (entries.some((e) => e.commentId === anchor.id)) {
+      locate();
+      return;
+    }
+    if (q.isFetching || q.error) return;
+    const pages = q.data.pages,
+      tail = pages.at(-1)?.at(-1)?.id;
+    if (!q.hasNextPage || (tail && tail === pages.at(-2)?.at(-1)?.id)) {
+      handled.current = anchor;
+      toast.error("未在此讨论中找到指定评论。");
+      return;
+    }
+    void q.fetchNextPage({ cancelRefetch: false });
+  }, [anchor, entries, q.data, q.isFetching, q.hasNextPage, q.error]);
   const canWrite = !who.archived && (!item.locked || who.write),
     canState =
       canWrite &&
@@ -207,7 +250,13 @@ export function Discussion({
     setMenu(null);
   }
   return (
-    <View style={{ gap: 10 }}>
+    <View
+      onLayout={(e) => {
+        rootY.current = e.nativeEvent.layout.y;
+        locate();
+      }}
+      style={{ gap: 10 }}
+    >
       {q.isLoading && <Txt muted>读取时间线…</Txt>}
       {q.error && <Txt>{String(q.error)}</Txt>}
       {entries.map((e) => {
@@ -275,7 +324,15 @@ export function Discussion({
         return (
           <View
             key={e.id}
-            style={{ borderWidth: 1, borderColor: c.border, borderRadius: 5 }}
+            onLayout={(ev) => {
+              rowY.current.set(e.commentId, ev.nativeEvent.layout.y);
+              if (e.commentId === anchor?.id) locate();
+            }}
+            style={{
+              borderWidth: 1,
+              borderColor: highlight?.id === e.commentId ? c.accent : c.border,
+              borderRadius: 5,
+            }}
           >
             <View
               style={{
@@ -412,6 +469,9 @@ export function Discussion({
           </View>
         );
       })}
+      {anchor && handled.current !== anchor && q.isFetching && (
+        <Txt muted>正在定位评论…</Txt>
+      )}
       {q.hasNextPage && (
         <Button label="更多活动" onPress={() => void q.fetchNextPage()} />
       )}

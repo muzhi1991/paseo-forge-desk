@@ -341,12 +341,19 @@ function Desk({
   const detailHeight = useRef(0);
   const offset = useRef(0),
     restore = useRef<number | null>(null);
+  const [commentAnchor, setCommentAnchor] = useState<{ id: number } | null>(
+    null,
+  );
   function openItem(
     n: number,
     kind: api.Item["kind"],
     nextView: typeof view = "discussion",
+    commentId?: number,
   ) {
-    if (selected?.n === n && view === nextView) return;
+    const samePage = selected?.n === n && view === nextView;
+    if (samePage && !commentId) return;
+    jumpToken.current++;
+    setJumping(false);
     if (selected) {
       const entry = {
         ...selected,
@@ -356,18 +363,21 @@ function Desk({
       };
       setHistory((previous) => [...previous.slice(1 - historyLimit), entry]);
     }
-    choose(n, kind);
+    if (!samePage) choose(n, kind);
+    restore.current = null;
     setView(nextView);
+    setCommentAnchor(commentId ? { id: commentId } : null);
   }
   function follow(raw: string) {
     const repo = who.data?.url;
     if (!repo) return;
     const page = item?.url || repo.replace(/\/+$/, "") + "/",
       to = itemLink(raw, repo, page);
-    if (to) openItem(to.n, to.kind, to.view);
+    if (to) openItem(to.n, to.kind, to.view, to.commentId);
     else void openLink(raw, page);
   }
   function choose(n: number, kind: api.Item["kind"]) {
+    setCommentAnchor(null);
     setFile(initialFile);
     offset.current = 0;
     restore.current = null;
@@ -411,6 +421,7 @@ function Desk({
     };
   }, [selected?.n, selected?.kind, view]);
   async function jumpToEnd() {
+    setCommentAnchor(null);
     const token = ++jumpToken.current;
     const current = () => token === jumpToken.current;
     setJumping(true);
@@ -428,9 +439,17 @@ function Desk({
   }
   const backLabel = history.length ? "返回上一页" : "返回列表";
   function goBack() {
+    jumpToken.current++;
+    setJumping(false);
     const prev = history.at(-1);
     if (prev) {
       setHistory((previous) => previous.slice(0, -1));
+      setCommentAnchor(null);
+      if (prev.n === selected?.n && prev.view === view) {
+        restore.current = null;
+        detailScroll.current?.scrollTo({ y: prev.offset, animated: false });
+        return;
+      }
       choose(prev.n, prev.kind);
       setView(prev.view);
       setFile(prev.file ?? initialFile);
@@ -445,6 +464,7 @@ function Desk({
     goHome();
   }
   function goHome() {
+    setCommentAnchor(null);
     setHistory([]);
     if (!listVisible) listRestore.current = listOffset.current;
     select(null);
@@ -840,6 +860,7 @@ function Desk({
                 }}
                 onScrollBeginDrag={() => {
                   restore.current = null;
+                  setCommentAnchor(null);
                 }}
                 onContentSizeChange={(_w, h) => {
                   const y = restore.current;
@@ -991,6 +1012,13 @@ function Desk({
                       <>
                         <ForgeMarkdown>{item.body}</ForgeMarkdown>
                         <Discussion
+                          anchor={commentAnchor}
+                          scrollToComment={(y) =>
+                            detailScroll.current?.scrollTo({
+                              y: Math.max(0, y - 8),
+                              animated: false,
+                            })
+                          }
                           navigationRef={timelineNav}
                           onReplyFocus={replyViewport.focusReply}
                           onReplyBlur={replyViewport.blurReply}
@@ -1019,6 +1047,7 @@ function Desk({
                   home={history.length ? goHome : undefined}
                   homeLabel={homeLabel}
                   top={() => {
+                    setCommentAnchor(null);
                     jumpToken.current++;
                     setJumping(false);
                     detailScroll.current?.scrollTo({ y: 0, animated: true });

@@ -11,12 +11,15 @@ export const ForgeLinks = createContext({
   page: "",
   follow: (_url: string) => {},
 });
-const shortRef = /(^|[^\p{L}\p{N}_/#\\])#([1-9]\d*)\b/gu;
+const shortRef = /(^|[^\p{L}\p{N}_/#\\])#(issuecomment-[1-9]\d*|[1-9]\d*)\b/gu;
 export function ForgeMarkdown({ children }: { children: string }) {
   const { repo, page, follow } = useContext(ForgeLinks),
     c = useColors();
   const tokens = useMemo(() => {
-    if (!repo || !/#\d|issues\/|pulls\/|\]\s*[(:\[]/i.test(children))
+    if (
+      !repo ||
+      !/#(?:\d|issuecomment-)|issues\/|pulls\/|\]\s*[(:\[]/i.test(children)
+    )
       return null;
     try {
       return Lexer.lex(children);
@@ -94,7 +97,9 @@ export function ForgeMarkdown({ children }: { children: string }) {
           t.text.slice(start, at),
           link(
             "#" + m[2],
-            repo.replace(/\/+$/, "") + "/issues/" + m[2],
+            m[2].startsWith("issuecomment-")
+              ? "#" + m[2]
+              : repo.replace(/\/+$/, "") + "/issues/" + m[2],
             i + "-" + at,
           ),
         );

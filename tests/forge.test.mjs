@@ -172,8 +172,21 @@ test("thread links only route exact supported repository pages", async () => {
     kind: "issue",
     view: "discussion",
   });
+  for (const [url, n, kind] of [
+    ["#issuecomment-5", 17, "issue"],
+    [repo + "/pulls/29#issuecomment-5", 29, "pull"],
+  ]) {
+    assert.deepEqual(itemLink(url, repo, page), {
+      n,
+      kind,
+      view: "discussion",
+      commentId: 5,
+    });
+  }
   for (const url of [
-    repo + "/pulls/29#issuecomment-5",
+    repo + "/pulls/29/files#issuecomment-5",
+    repo + "/issues/17#issuecomment-0",
+    repo + "/issues/17#discussion_r5",
     repo + "/issues/17?filter=x",
     repo + "2/pulls/29",
     "https://forge.example.org/git/team/project/issues/17",

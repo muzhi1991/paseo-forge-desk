@@ -12,8 +12,7 @@ export function itemLink(
       url.username ||
       url.password ||
       url.origin !== repo.origin ||
-      url.search ||
-      url.hash
+      url.search
     )
       return null;
     const prefix = repo.pathname.replace(/\/+$/, "") + "/";
@@ -24,7 +23,14 @@ export function itemLink(
     if (!m || (m[3] && m[1] !== "pulls")) return null;
     const n = Number(m[2]);
     if (!Number.isSafeInteger(n)) return null;
+    const comment = /^#issuecomment-([1-9]\d*)$/.exec(url.hash);
+    if (
+      url.hash &&
+      (!comment || m[3] || !Number.isSafeInteger(Number(comment[1])))
+    )
+      return null;
     return {
+      ...(comment ? { commentId: Number(comment[1]) } : {}),
       n,
       kind: m[1] === "pulls" ? ("pull" as const) : ("issue" as const),
       view: m[3] ? ("files" as const) : ("discussion" as const),
