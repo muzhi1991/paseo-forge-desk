@@ -11,6 +11,7 @@ async function repository(t: api.Target, ctx: PluginHandlerContext) {
       t.connection,
       t.repo,
       await directory(ctx, t.workspaceId),
+      t.workspaceId,
     ),
     t.repo,
   );

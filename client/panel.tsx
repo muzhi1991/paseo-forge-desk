@@ -71,7 +71,13 @@ function ItemHeading({ item, wide }: { item: api.Item; wide: boolean }) {
       >
         {`\u00a0${badge.label}\u00a0`}
       </Text>{" "}
-      <Text style={{ color: c.foregroundMuted, fontSize: wide ? 16 : 14, fontWeight: "500" }}>
+      <Text
+        style={{
+          color: c.foregroundMuted,
+          fontSize: wide ? 16 : 14,
+          fontWeight: "500",
+        }}
+      >
         {item.kind === "pull" ? "PR" : "Issue"} #{item.n}
       </Text>{" "}
       {item.title}
@@ -697,6 +703,27 @@ function Desk({
       {picker}
     </View>
   );
+  const repoHeader = (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        justifyContent: wide ? "flex-start" : "space-between",
+      }}
+    >
+      {repoControl}
+      {who.data && (
+        <Text
+          numberOfLines={1}
+          style={{ color: c.foregroundMuted, fontSize: 12, maxWidth: "40%" }}
+        >
+          {who.data.login}
+          {who.data.archived ? " · 已归档" : ""}
+        </Text>
+      )}
+    </View>
+  );
   const navigation = (
     <View
       style={{
@@ -771,20 +798,7 @@ function Desk({
       style={{ flex: 1 }}
       contentContainerStyle={{ gap: 8, padding: 5 }}
     >
-      {!wide && (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          {repoControl}
-          <Txt muted size={12}>
-            {who.data?.login}
-          </Txt>
-        </View>
-      )}
+      {!wide && repoHeader}
       <View
         style={{
           flexDirection: "row",
@@ -1027,13 +1041,7 @@ function Desk({
   return (
     <ForgeLinks.Provider value={links}>
       <View style={{ flex: 1, minHeight: 0 }}>
-        {wide && <Row>{repoControl}</Row>}
-        {wide && who.data && (
-          <Txt muted>
-            {who.data.login}
-            {who.data.archived ? " · 已归档" : ""}
-          </Txt>
-        )}
+        {wide && repoHeader}
         {who.error && <Txt>{String(who.error)}</Txt>}
         <View
           style={{
@@ -1361,7 +1369,9 @@ function Desk({
                     multiline
                     value={form.description}
                     placeholder="描述"
-                    onChangeText={(description) => edit({ ...form, description })}
+                    onChangeText={(description) =>
+                      edit({ ...form, description })
+                    }
                   />
                   <Field
                     value={form.due}

@@ -28,7 +28,7 @@ paseo plugin ls forge-desk
 }
 ```
 
-令牌环境变量需对 daemon 进程可见。也可在权限为 `0600` 的私有连接文件内设置 `token`。Gitea 使用 `"kind": "gitea"`。账号需要目标仓库与议题的读取权限，评论、审查或更改状态还需相应写入权限。打开工作区后，面板从 Git fetch remote 读取仓库路径并匹配已配置的实例。优先使用 origin；没有匹配的 origin 时使用唯一匹配项，有歧义时可手选。可选的 repositories 清单用于额外展示常用仓库。仓库选择器中的「重新检测 Git remote」可用于更换 remote 后刷新。可选 `bindings` 将工作区 ID 映射到 `{"connection":"team","repo":"team/project"}`。
+令牌环境变量需对 daemon 进程可见。也可在权限为 `0600` 的私有连接文件内设置 `token`。Gitea 使用 `"kind": "gitea"`。账号需要目标仓库与议题的读取权限，评论、审查或更改状态还需相应写入权限。打开工作区后，面板从 Git fetch remote 读取仓库路径并匹配已配置的实例。优先使用 origin；没有匹配的 origin 时使用唯一匹配项，有歧义时可手选。下拉菜单只列出当前工作区匹配的远端仓库和该工作区显式绑定的仓库。仓库选择器中的「重新检测 Git remote」可用于更换 remote 后刷新。优先使用的 `bindings` 可将工作区 ID 映射到 `{"connection":"team","repo":"team/project"}`。
 
 ## 使用与验证
 

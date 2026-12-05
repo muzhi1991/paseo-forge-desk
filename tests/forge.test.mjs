@@ -102,8 +102,14 @@ test("discover unlisted workspace repositories and prefer origin", async (t) => 
     file,
     JSON.stringify({
       connections: [
-        { id: "team", kind: "forgejo", url: "https://forge.example.org" },
+        {
+          id: "team",
+          kind: "forgejo",
+          url: "https://forge.example.org",
+          repositories: ["demo/test"],
+        },
       ],
+      bindings: { bound: { connection: "team", repo: "private/bound" } },
     }),
   );
   const git = (...args) => execFileSync("git", ["-C", dir, ...args]);
@@ -117,7 +123,19 @@ test("discover unlisted workspace repositories and prefer origin", async (t) => 
   );
   const result = await discover("workspace", dir);
   assert.equal(result.preferred.repo, "team/project");
-  assert.equal(result.choices.length, 2);
+  assert.deepEqual(result.choices.map((x) => x.repo).sort(), [
+    "team/project",
+    "upstream/project",
+  ]);
+  assert.deepEqual((await discover("workspace")).choices, []);
+  assert.equal((await discover("bound")).preferred.repo, "private/bound");
+  assert.equal(
+    (await resolveTarget("team", "private/bound", undefined, "bound")).id,
+    "team",
+  );
+  await assert.rejects(
+    resolveTarget("team", "private/bound", undefined, "workspace"),
+  );
   assert.equal((await resolveTarget("team", "team/project", dir)).id, "team");
   await assert.rejects(resolveTarget("team", "other/project", dir));
   git("remote", "rename", "origin", "fork");

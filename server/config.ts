@@ -101,31 +101,35 @@ async function workspaceRemotes(cwd?: string) {
 export async function discover(workspaceId: string, cwd?: string) {
   const cfg = await settings(),
     remotes = await workspaceRemotes(cwd);
-  const choices = cfg.connections.flatMap((c) =>
-    c.repositories.map((repo) => ({ connection: c.id, repo, kind: c.kind })),
-  );
+  const choices: {
+    connection: string;
+    repo: string;
+    kind: Connection["kind"];
+  }[] = [];
+  function add(c: Connection, repo: string) {
+    const existing = choices.find(
+      (x) => x.connection === c.id && x.repo === repo,
+    );
+    if (existing) return existing;
+    const choice = { connection: c.id, repo, kind: c.kind };
+    choices.push(choice);
+    return choice;
+  }
   const detected = new Set<(typeof choices)[number]>(),
     origins = new Set<(typeof choices)[number]>();
   for (const remote of remotes)
     for (const c of cfg.connections) {
       const repo = repositoryFromRemote(remote.url, c);
       if (!repo) continue;
-      let choice = choices.find(
-        (x) => x.connection === c.id && x.repo === repo,
-      );
-      if (!choice) {
-        choice = { connection: c.id, repo, kind: c.kind };
-        choices.push(choice);
-      }
+      const choice = add(c, repo);
       detected.add(choice);
       if (remote.name === "origin") origins.add(choice);
     }
   const binding = cfg.bindings[workspaceId];
-  const explicit =
-    binding &&
-    choices.find(
-      (x) => x.connection === binding.connection && x.repo === binding.repo,
-    );
+  const boundConnection = cfg.connections.find(
+    (c) => c.id === binding?.connection,
+  );
+  const explicit = boundConnection && add(boundConnection, binding.repo);
   const candidates = origins.size ? origins : detected;
   return {
     choices,
@@ -133,11 +137,19 @@ export async function discover(workspaceId: string, cwd?: string) {
   };
 }
 
-export async function resolveTarget(id: string, repo: string, cwd?: string) {
-  const c = (await settings()).connections.find((x) => x.id === id);
+export async function resolveTarget(
+  id: string,
+  repo: string,
+  cwd?: string,
+  workspaceId?: string,
+) {
+  const cfg = await settings();
+  const bound = workspaceId ? cfg.bindings[workspaceId] : undefined;
+  const c = cfg.connections.find((x) => x.id === id);
   if (
     c &&
-    (c.repositories.includes(repo) ||
+    ((bound?.connection === id && bound.repo === repo) ||
+      c.repositories.includes(repo) ||
       (await workspaceRemotes(cwd)).some((r) => matches(r.url, c, repo)))
   )
     return c;
