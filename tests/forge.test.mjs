@@ -123,3 +123,32 @@ test("discover unlisted workspace repositories and prefer origin", async (t) => 
   git("remote", "rename", "origin", "fork");
   assert.equal((await discover("workspace", dir)).preferred, null);
 });
+
+test("timeline links attachment metadata by comment ID and retains fallback for unseen comments", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const f = new Forge({ ...conn, token: "dummy" }, "team/project");
+  t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json(
+      String(url).includes("/timeline?")
+        ? [1, 2, 3].map((id) => ({ type: "comment", id }))
+        : [
+            {
+              id: 2,
+              assets: [
+                {
+                  id: 7,
+                  name: "sample.txt",
+                  browser_download_url:
+                    "https://forge.example.org/attachments/7",
+                },
+              ],
+            },
+            { id: 1, assets: null },
+          ],
+    ),
+  );
+  const [empty, withFile, unknown] = await f.timeline(1, 1);
+  assert.deepEqual(empty.attachments, []);
+  assert.equal(withFile.attachments[0].name, "sample.txt");
+  assert.equal(unknown.attachments, undefined);
+});

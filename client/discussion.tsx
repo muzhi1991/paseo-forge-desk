@@ -291,7 +291,12 @@ export function Discussion({
               ) : (
                 <>
                   <Markdown>{e.body}</Markdown>
-                  <Assets target={target} cid={e.commentId} open={open} />
+                  <Assets
+                    target={target}
+                    cid={e.commentId}
+                    attachments={e.attachments}
+                    open={open}
+                  />
                 </>
               )}
             </View>
@@ -477,10 +482,12 @@ export function Discussion({
 function Assets({
   target,
   cid,
+  attachments,
   open,
 }: {
   target: api.Target;
   cid: number;
+  attachments?: api.CommentAttachment[];
   open: (url: string) => void;
 }) {
   const read = useRpc(api.assets),
@@ -488,8 +495,11 @@ function Assets({
   const q = useQuery({
     queryKey: [...cacheKey(target), "assets", cid],
     queryFn: () => read({ ...target, cid }),
-    enabled: show,
+    enabled: attachments === undefined,
+    staleTime: 60000,
   });
+  const files = attachments ?? q.data;
+  if (!files?.length) return null;
   return (
     <View>
       <Button
@@ -498,9 +508,7 @@ function Assets({
       />
       {show && (
         <>
-          {q.error && <Txt>{String(q.error)}</Txt>}
-          {q.data?.length === 0 && <Txt muted>无附件</Txt>}
-          {q.data?.map((a) => (
+          {files.map((a) => (
             <Button key={a.id} label={a.name} onPress={() => open(a.url)} />
           ))}
         </>

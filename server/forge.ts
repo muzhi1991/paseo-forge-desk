@@ -6,6 +6,13 @@ type Obj = Record<string, any>;
 const num = (v: unknown) => Number(v) || 0;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const login = (v: Obj | undefined) => str(v?.login) || str(v?.username);
+function mapAttachments(rows: Obj[]) {
+  return rows.map((o) => ({
+    id: o.id,
+    name: str(o.name),
+    url: str(o.browser_download_url),
+  }));
+}
 export function mapItem(o: Obj, kind: Item["kind"]): Item {
   return {
     n: o.number,
@@ -198,7 +205,30 @@ export class Forge {
     const rows = await this.req(
       "/issues/" + n + "/timeline?page=" + page + "&limit=50",
     );
+    // Timeline events omit attachments. Read metadata in bulk for the common
+    // case; mixed event/comment pagination can leave individual rows unmatched.
+    const attachments = new Map<number, ReturnType<typeof mapAttachments>>();
+    if (rows.some((o: Obj) => o.type === "comment" && !("assets" in o))) {
+      try {
+        const comments = await this.req(
+          "/issues/" + n + "/comments?page=" + page + "&limit=50",
+        );
+        for (const comment of comments)
+          if ("assets" in comment)
+            attachments.set(comment.id, mapAttachments(comment.assets ?? []));
+      } catch {
+        /* The individual comment asset endpoint is the compatibility fallback. */
+      }
+    }
     return rows.map((o: Obj) => ({
+      ...(o.type === "comment"
+        ? {
+            attachments:
+              "assets" in o
+                ? mapAttachments(o.assets ?? [])
+                : attachments.get(o.id),
+          }
+        : {}),
       id: o.type + ":" + o.id,
       type: str(o.type),
       author: login(o.user),
@@ -238,12 +268,8 @@ export class Forge {
     }));
   }
   async assets(cid: number) {
-    return (await this.req("/issues/comments/" + cid + "/assets")).map(
-      (o: Obj) => ({
-        id: o.id,
-        name: str(o.name),
-        url: str(o.browser_download_url),
-      }),
+    return mapAttachments(
+      await this.req("/issues/comments/" + cid + "/assets"),
     );
   }
   async milestones(page: number): Promise<Milestone[]> {

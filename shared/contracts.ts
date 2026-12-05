@@ -26,6 +26,8 @@ export const item = z.object({
   branch: text,
 });
 export type Item = z.infer<typeof item>;
+const attachmentList = z.array(z.object({ id, name: text, url: text }));
+export type CommentAttachment = z.infer<typeof attachmentList>[number];
 export const event = z.object({
   id: text,
   type: text,
@@ -36,6 +38,7 @@ export const event = z.object({
   target: text,
   targetUrl: text,
   commentId: z.number(),
+  attachments: attachmentList.optional(),
   reviewId: z.number(),
   updated: text,
 });
@@ -101,7 +104,7 @@ export const reviewNotes = defineRpc({
 export const assets = defineRpc({
   name: "desk.assets",
   input: base.extend({ cid: id }),
-  output: z.array(z.object({ id, name: text, url: text })),
+  output: attachmentList,
 });
 export const milestones = defineRpc({
   name: "desk.milestones",
