@@ -42,6 +42,7 @@ export type TimelineNavigation = {
 export function Discussion({
   anchor,
   scrollToComment,
+  showTimeline,
   navigationRef,
   onReplyFocus,
   onReplyBlur,
@@ -54,7 +55,8 @@ export function Discussion({
 }: {
   target: api.Target;
   item: api.Item;
-  anchor: { id: number } | null;
+  anchor: { id: number; focused: boolean } | null;
+  showTimeline: (id?: number) => void;
   scrollToComment: (y: number) => void;
   navigationRef: React.Ref<TimelineNavigation>;
   onReplyFocus: () => void;
@@ -69,6 +71,7 @@ export function Discussion({
     open = React.useContext(ForgeLinks).follow,
     query = useQueryClient(),
     read = useRpc(api.timeline),
+    readComment = useRpc(api.comment),
     write = useRpc(api.mutate);
   const [menu, setMenu] = useState<api.Event | null>(null),
     [edit, setEdit] = useState<api.Event | null>(null),
@@ -92,6 +95,7 @@ export function Discussion({
     q = useInfiniteQuery({
       ...readCache,
       queryKey: [...cacheKey(target), "timeline", item.n],
+      enabled: !anchor?.focused,
       initialPageParam: 1,
       queryFn: ({ pageParam }) =>
         read({ ...target, n: item.n, page: pageParam }),
@@ -123,13 +127,29 @@ export function Discussion({
       ),
     [q.data],
   );
+  const focusedId = anchor?.focused ? anchor.id : undefined;
+  const single = useQuery({
+    ...readCache,
+    queryKey: [...cacheKey(target), "comment", item.n, focusedId],
+    enabled: !!focusedId,
+    retry: false,
+    initialData: () =>
+      focusedId ? entries.find((e) => e.commentId === focusedId) : undefined,
+    initialDataUpdatedAt: q.dataUpdatedAt,
+    queryFn: () => readComment({ ...target, n: item.n, cid: focusedId! }),
+  });
+  const visible = useMemo(
+    () =>
+      focusedId ? (single.data && !single.error ? [single.data] : []) : entries,
+    [focusedId, single.data, single.error, entries],
+  );
   const rootY = useRef<number | null>(null),
-    rowY = useRef(new Map<number, number>());
+    rowY = useMemo(() => new Map<number, number>(), [!!focusedId]);
   const handled = useRef<typeof anchor>(null);
   const [highlight, setHighlight] = useState<typeof anchor>(null);
   function locate() {
     if (!anchor || handled.current === anchor || rootY.current === null) return;
-    const y = rowY.current.get(anchor.id);
+    const y = rowY.get(anchor.id);
     if (y === undefined) return;
     handled.current = anchor;
     scrollToComment(rootY.current + y);
@@ -141,12 +161,12 @@ export function Discussion({
     return () => clearTimeout(timer);
   }, [highlight]);
   useEffect(() => {
-    if (!anchor || handled.current === anchor || !q.data) return;
-    if (entries.some((e) => e.commentId === anchor.id)) {
+    if (!anchor || handled.current === anchor) return;
+    if (visible.some((e) => e.commentId === anchor.id)) {
       locate();
       return;
     }
-    if (q.isFetching || q.error) return;
+    if (focusedId || !q.data || q.isFetching || q.error) return;
     const pages = q.data.pages,
       tail = pages.at(-1)?.at(-1)?.id;
     if (!q.hasNextPage || (tail && tail === pages.at(-2)?.at(-1)?.id)) {
@@ -155,7 +175,15 @@ export function Discussion({
       return;
     }
     void q.fetchNextPage({ cancelRefetch: false });
-  }, [anchor, entries, q.data, q.isFetching, q.hasNextPage, q.error]);
+  }, [
+    anchor,
+    visible,
+    focusedId,
+    q.data,
+    q.isFetching,
+    q.hasNextPage,
+    q.error,
+  ]);
   const canWrite = !who.archived && (!item.locked || who.write),
     canState =
       canWrite &&
@@ -238,6 +266,7 @@ export function Discussion({
       save("");
       setFiles([]);
       await finish({ id: res.id!, remaining: files, next });
+      if (focusedId) showTimeline();
     });
   }
   async function copied(s: string) {
@@ -258,8 +287,26 @@ export function Discussion({
       style={{ gap: 10 }}
     >
       {q.isLoading && <Txt muted>读取时间线…</Txt>}
-      {q.error && <Txt>{String(q.error)}</Txt>}
-      {entries.map((e) => {
+      {!focusedId && q.error && <Txt>{String(q.error)}</Txt>}
+      {focusedId && (
+        <>
+          <Button
+            label={single.error ? "在时间线中查找" : "查看完整讨论"}
+            onPress={() => showTimeline(focusedId)}
+          />
+          {single.isLoading && <Txt muted>正在读取引用的评论…</Txt>}
+          {single.error && (
+            <>
+              <Txt>{String(single.error)}</Txt>
+              <Button
+                label="重试读取评论"
+                onPress={() => void single.refetch()}
+              />
+            </>
+          )}
+        </>
+      )}
+      {visible.map((e) => {
         if (!e.commentId) {
           const [icon, action] = labels[e.type] || ["Activity", e.type];
           return (
@@ -323,9 +370,9 @@ export function Discussion({
         const own = edit?.id === e.id;
         return (
           <View
-            key={e.id}
+            key={(focusedId ? "focused:" : "") + e.id}
             onLayout={(ev) => {
-              rowY.current.set(e.commentId, ev.nativeEvent.layout.y);
+              rowY.set(e.commentId, ev.nativeEvent.layout.y);
               if (e.commentId === anchor?.id) locate();
             }}
             style={{
@@ -457,12 +504,14 @@ export function Discussion({
               ) : (
                 <>
                   <ForgeMarkdown>{e.body}</ForgeMarkdown>
-                  <Assets
-                    target={target}
-                    cid={e.commentId}
-                    attachments={e.attachments}
-                    open={open}
-                  />
+                  {e.attachments?.length !== 0 && (
+                    <Assets
+                      target={target}
+                      cid={e.commentId}
+                      attachments={e.attachments}
+                      open={open}
+                    />
+                  )}
                 </>
               )}
             </View>
@@ -472,7 +521,7 @@ export function Discussion({
       {anchor && handled.current !== anchor && q.isFetching && (
         <Txt muted>正在定位评论…</Txt>
       )}
-      {q.hasNextPage && (
+      {!focusedId && q.hasNextPage && (
         <Button label="更多活动" onPress={() => void q.fetchNextPage()} />
       )}
       {uncertain && (
@@ -551,13 +600,14 @@ export function Discussion({
               if (op === "state") submit(true);
               else if (e)
                 void run(async () => {
-                  if (op === "delete")
+                  if (op === "delete") {
                     await cmd({
                       op: "delete",
                       cid: e.commentId,
                       updated: e.updated,
                     });
-                  else {
+                    if (focusedId) showTimeline();
+                  } else {
                     const r = await cmd({
                       op: "create",
                       title,

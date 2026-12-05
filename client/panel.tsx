@@ -7,7 +7,13 @@ import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { useReplyViewport } from "./useReplyViewport";
 import { ActionMenu, MenuHost, PickerPage } from "./menu";
 import { Action, uncertainWrite } from "./ui";
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon, ScrollView, useToast, Modal } from "@getpaseo/plugin/client/ui";
 import {
@@ -40,6 +46,7 @@ const historyEntry = z.object({
   kind: z.enum(["issue", "pull"]),
   view: z.enum(["discussion", "files"]),
   offset: z.number(),
+  focusedComment: z.number().optional(),
 });
 const historyLimit = 50;
 const persisted = z.object({
@@ -57,6 +64,7 @@ const persisted = z.object({
         msPage: z.number(),
         history: historyEntry.array().optional(),
         listOffset: z.number().optional(),
+        focusedComment: z.number().optional(),
         file: fileSelection.optional(),
         filter: z.number(),
         selected: z
@@ -245,6 +253,13 @@ function Desk({
   const [history, setHistory] = useState(() =>
     (nav?.history ?? []).slice(-historyLimit),
   );
+  const [commentAnchor, setCommentAnchor] = useState<{
+    id: number;
+    focused: boolean;
+  } | null>(
+    nav?.focusedComment ? { id: nav.focusedComment, focused: true } : null,
+  );
+  const focusedComment = commentAnchor?.focused ? commentAnchor.id : undefined;
   const listOffset = useRef(nav?.listOffset ?? 0);
   const listRestore = useRef<number | null>(listOffset.current);
   const listScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -262,6 +277,7 @@ function Desk({
       history,
       file,
       listOffset: listOffset.current,
+      focusedComment,
     };
     if (JSON.stringify(nav) !== JSON.stringify(next))
       save({ ...prefs, nav: { ...prefs.nav, [navKey]: next } });
@@ -276,6 +292,7 @@ function Desk({
     view,
     history,
     file,
+    focusedComment,
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
@@ -341,9 +358,6 @@ function Desk({
   const detailHeight = useRef(0);
   const offset = useRef(0),
     restore = useRef<number | null>(null);
-  const [commentAnchor, setCommentAnchor] = useState<{ id: number } | null>(
-    null,
-  );
   function openItem(
     n: number,
     kind: api.Item["kind"],
@@ -357,6 +371,7 @@ function Desk({
     if (selected) {
       const entry = {
         ...selected,
+        ...(commentAnchor?.focused ? { focusedComment: commentAnchor.id } : {}),
         view,
         ...(view === "files" ? { file } : {}),
         offset: restore.current ?? offset.current,
@@ -366,7 +381,17 @@ function Desk({
     if (!samePage) choose(n, kind);
     restore.current = null;
     setView(nextView);
-    setCommentAnchor(commentId ? { id: commentId } : null);
+    if (commentId) {
+      const inTimeline =
+        samePage &&
+        !commentAnchor?.focused &&
+        qc
+          .getQueryData<{ pages: api.Event[][] }>([...key, "timeline", n])
+          ?.pages.some((page) =>
+            page.some((event) => event.commentId === commentId),
+          );
+      setCommentAnchor({ id: commentId, focused: !inTimeline });
+    } else setCommentAnchor(null);
   }
   function follow(raw: string) {
     const repo = who.data?.url;
@@ -444,13 +469,20 @@ function Desk({
     const prev = history.at(-1);
     if (prev) {
       setHistory((previous) => previous.slice(0, -1));
-      setCommentAnchor(null);
+      const previousAnchor = prev.focusedComment
+        ? { id: prev.focusedComment, focused: true }
+        : null;
+      setCommentAnchor(previousAnchor);
       if (prev.n === selected?.n && prev.view === view) {
-        restore.current = null;
+        restore.current =
+          !!commentAnchor?.focused !== !!previousAnchor?.focused
+            ? prev.offset
+            : null;
         detailScroll.current?.scrollTo({ y: prev.offset, animated: false });
         return;
       }
       choose(prev.n, prev.kind);
+      setCommentAnchor(previousAnchor);
       setView(prev.view);
       setFile(prev.file ?? initialFile);
       // A cold thread can have fewer loaded pages. Start at its header in that case.
@@ -807,14 +839,22 @@ function Desk({
       )}
     </ScrollView>
   );
+  const followRef = useRef(follow);
+  useLayoutEffect(() => {
+    followRef.current = follow;
+  });
+  const repoUrl = who.data?.url || "",
+    pageUrl = item?.url || repoUrl + "/";
+  const links = useMemo(
+    () => ({
+      repo: repoUrl,
+      page: pageUrl,
+      follow: (raw: string) => followRef.current(raw),
+    }),
+    [repoUrl, pageUrl],
+  );
   return (
-    <ForgeLinks.Provider
-      value={{
-        repo: who.data?.url || "",
-        page: item?.url || who.data?.url + "/",
-        follow,
-      }}
-    >
+    <ForgeLinks.Provider value={links}>
       <View style={{ flex: 1, minHeight: 0 }}>
         {wide && <Row>{repoControl}</Row>}
         {wide && who.data && (
@@ -860,7 +900,7 @@ function Desk({
                 }}
                 onScrollBeginDrag={() => {
                   restore.current = null;
-                  setCommentAnchor(null);
+                  if (!commentAnchor?.focused) setCommentAnchor(null);
                 }}
                 onContentSizeChange={(_w, h) => {
                   const y = restore.current;
@@ -1010,8 +1050,13 @@ function Desk({
                       />
                     ) : (
                       <>
-                        <ForgeMarkdown>{item.body}</ForgeMarkdown>
+                        {!commentAnchor?.focused && (
+                          <ForgeMarkdown>{item.body}</ForgeMarkdown>
+                        )}
                         <Discussion
+                          showTimeline={(id) =>
+                            setCommentAnchor(id ? { id, focused: false } : null)
+                          }
                           anchor={commentAnchor}
                           scrollToComment={(y) =>
                             detailScroll.current?.scrollTo({
@@ -1047,7 +1092,7 @@ function Desk({
                   home={history.length ? goHome : undefined}
                   homeLabel={homeLabel}
                   top={() => {
-                    setCommentAnchor(null);
+                    if (!commentAnchor?.focused) setCommentAnchor(null);
                     jumpToken.current++;
                     setJumping(false);
                     detailScroll.current?.scrollTo({ y: 0, animated: true });

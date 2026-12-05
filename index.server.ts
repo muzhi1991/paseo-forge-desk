@@ -33,6 +33,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.detail, async (i, ctx) =>
     (await repository(i, ctx)).item(i.n, i.kind),
   );
+  server.handle(api.comment, async (i, ctx) =>
+    (await repository(i, ctx)).comment(i.n, i.cid),
+  );
   server.handle(api.timeline, async (i, ctx) =>
     (await repository(i, ctx)).timeline(i.n, i.page),
   );

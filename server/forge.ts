@@ -203,6 +203,40 @@ export class Forge {
     if (kind === "issue" && row.pull_request) return this.item(n, "pull");
     return mapItem(row, kind);
   }
+  async comment(n: number, cid: number): Promise<Event> {
+    const o = await this.req("/issues/comments/" + cid);
+    const base = this.c.url.replace(/\/+$/, "");
+    const parents = ["issues", "pulls"].map(
+      (kind) => base + "/api/v1" + this.root + "/" + kind + "/" + n,
+    );
+    const web = base + this.root.slice("/repos".length);
+    const permalinks = ["issues", "pulls"].map(
+      (kind) => web + "/" + kind + "/" + n + "#issuecomment-" + cid,
+    );
+    const parent = o.issue_url || o.pull_request_url;
+    if (
+      o.id !== cid ||
+      !(parent
+        ? parents.includes(parent) ||
+          [web + "/issues/" + n, web + "/pulls/" + n].includes(parent)
+        : permalinks.includes(o.html_url))
+    )
+      throw Error("无法确认评论属于当前条目。");
+    return {
+      id: "comment:" + cid,
+      type: "comment",
+      commentId: cid,
+      author: login(o.user),
+      at: str(o.created_at),
+      updated: str(o.updated_at),
+      body: str(o.body),
+      url: str(o.html_url),
+      reviewId: 0,
+      target: "",
+      targetUrl: "",
+      ...("assets" in o ? { attachments: mapAttachments(o.assets ?? []) } : {}),
+    };
+  }
   async timeline(n: number, page: number): Promise<Event[]> {
     const rows = await this.req(
       "/issues/" + n + "/timeline?page=" + page + "&limit=50",

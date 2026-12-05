@@ -12,7 +12,11 @@ export const ForgeLinks = createContext({
   follow: (_url: string) => {},
 });
 const shortRef = /(^|[^\p{L}\p{N}_/#\\])#(issuecomment-[1-9]\d*|[1-9]\d*)\b/gu;
-export function ForgeMarkdown({ children }: { children: string }) {
+export const ForgeMarkdown = React.memo(function ForgeMarkdown({
+  children,
+}: {
+  children: string;
+}) {
   const { repo, page, follow } = useContext(ForgeLinks),
     c = useColors();
   const tokens = useMemo(() => {
@@ -191,4 +195,4 @@ export function ForgeMarkdown({ children }: { children: string }) {
     return <View key={key}>{body}</View>;
   }
   return <View style={{ gap: 6 }}>{tokens.map(block)}</View>;
-}
+});

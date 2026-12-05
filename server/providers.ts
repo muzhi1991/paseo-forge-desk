@@ -7,6 +7,7 @@ export type Repository = Pick<
   | "list"
   | "item"
   | "timeline"
+  | "comment"
   | "milestones"
   | "files"
   | "reviewNotes"

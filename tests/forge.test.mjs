@@ -216,3 +216,32 @@ test("a numeric issue reference can open a PR with review metadata", async (t) =
   assert.equal(item.head, "abc");
   assert.ok(paths[1].endsWith("/pulls/29"));
 });
+
+test("a deep comment link reads one comment and verifies its parent", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const f = new Forge({ ...conn, token: "dummy" }, "team/project");
+  const web = conn.url + "/team/project",
+    api = conn.url + "/api/v1/repos/team/project";
+  const row = {
+    id: 99,
+    issue_url: api + "/issues/28",
+    html_url: web + "/pulls/28#issuecomment-99",
+    body: "reply",
+    user: { login: "bot" },
+    assets: [],
+  };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(String(url));
+    return Response.json(row);
+  });
+  const result = await f.comment(28, 99);
+  assert.deepEqual(calls, [api + "/issues/comments/99"]);
+  assert.equal(result.commentId, 99);
+  assert.deepEqual(result.attachments, []);
+  await assert.rejects(f.comment(27, 99), /当前条目/);
+  row.issue_url = "";
+  assert.equal((await f.comment(28, 99)).url, row.html_url);
+  row.html_url = web + "/pulls/28#issuecomment-999";
+  await assert.rejects(f.comment(28, 99), /当前条目/);
+});

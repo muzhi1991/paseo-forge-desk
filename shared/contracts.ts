@@ -83,6 +83,11 @@ export const detail = defineRpc({
   input: base.extend({ n: id, kind }),
   output: item,
 });
+export const comment = defineRpc({
+  name: "desk.comment",
+  input: base.extend({ n: id, cid: id }),
+  output: event,
+});
 export const timeline = defineRpc({
   name: "desk.timeline",
   input: base.extend({ n: id, page }),
