@@ -44,7 +44,9 @@ export function Review({
   submit,
   fileSelection: { page, path },
   setFileSelection,
+  checkingHead,
 }: {
+  checkingHead: boolean;
   fileSelection: { page: number; path: string };
   setFileSelection: (v: { page: number; path: string }) => void;
   target: api.Target;
@@ -73,7 +75,7 @@ export function Review({
     ...readCache,
     gcTime: 60_000,
     queryKey: [...key, "diff", file?.path],
-    enabled: !!file,
+    enabled: !!file && !checkingHead,
     queryFn: () =>
       getDiff({
         ...target,

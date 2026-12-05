@@ -325,17 +325,26 @@ function Desk({
   });
   const detail = useQuery({
       ...readCache,
-      queryKey: [...key, "detail", selected],
+      // Forgejo and Gitea share a number space for issues and PRs.
+      queryKey: [...key, "detail", selected?.n],
       enabled: !!selected,
       queryFn: () => get({ ...target, ...selected! }),
     }),
     item = detail.data;
-  const prefix = JSON.stringify([
-    ...key,
-    who.data?.login,
-    selected?.kind,
-    selected?.n,
-  ]);
+  function draftKey(saved: Record<string, unknown>) {
+    const keyFor = (kind: api.Item["kind"] | undefined) =>
+      JSON.stringify([...key, who.data?.login, kind, selected?.n]);
+    const canonical = keyFor(item?.kind ?? selected?.kind);
+    if (item?.kind !== "pull") return canonical;
+    // Older versions could save a PR draft under "issue" after a shorthand link.
+    const legacy = keyFor("issue");
+    return legacy in saved &&
+      (!(canonical in saved) || selected?.kind === "issue")
+      ? legacy
+      : canonical;
+  }
+  const commentKey = draftKey(prefs.drafts),
+    reviewKey = draftKey(prefs.reviews);
   const refresh = () => qc.invalidateQueries({ queryKey: key, type: "active" });
   const detailHeight = useRef(0);
   const offset = useRef(0),
@@ -345,8 +354,7 @@ function Desk({
     kind: api.Item["kind"],
     nextView: typeof view = "discussion",
   ) {
-    if (selected?.n === n && selected.kind === kind && view === nextView)
-      return;
+    if (selected?.n === n && view === nextView) return;
     if (selected) {
       const entry = {
         ...selected,
@@ -437,7 +445,7 @@ function Desk({
       setFile(prev.file ?? initialFile);
       // A cold thread can have fewer loaded pages. Start at its header in that case.
       const warm =
-        qc.getQueryData([...key, "detail", { kind: prev.kind, n: prev.n }]) &&
+        qc.getQueryData([...key, "detail", prev.n]) &&
         (prev.view !== "discussion" ||
           qc.getQueryData([...key, "timeline", prev.n]));
       restore.current = warm ? prev.offset : null;
@@ -897,14 +905,16 @@ function Desk({
                         <Action
                           active={view === "discussion"}
                           label="讨论"
-                          onPress={() => setView("discussion")}
+                          onPress={() =>
+                            openItem(item.n, item.kind, "discussion")
+                          }
                         />
                       )}
                       {item.kind === "pull" && (
                         <Action
                           active={view === "files"}
                           label="文件变更"
-                          onPress={() => setView("files")}
+                          onPress={() => openItem(item.n, item.kind, "files")}
                         />
                       )}
                       {writable ? (
@@ -961,12 +971,13 @@ function Desk({
                     )}
                     {view === "files" ? (
                       <Review
+                        checkingHead={detail.isRefetching}
                         fileSelection={file}
                         setFileSelection={setFile}
                         target={target}
                         item={item}
                         draft={
-                          prefs.reviews[prefix] || {
+                          prefs.reviews[reviewKey] || {
                             head: "",
                             notes: [],
                             summary: "",
@@ -976,7 +987,7 @@ function Desk({
                         save={(v) =>
                           save({
                             ...prefs,
-                            reviews: { ...prefs.reviews, [prefix]: v },
+                            reviews: { ...prefs.reviews, [reviewKey]: v },
                           })
                         }
                         busy={busy || unknownReview === selected.n}
@@ -994,11 +1005,11 @@ function Desk({
                           target={target}
                           item={item}
                           who={who.data}
-                          draft={prefs.drafts[prefix] || ""}
+                          draft={prefs.drafts[commentKey] || ""}
                           save={(s) =>
                             save({
                               ...prefs,
-                              drafts: { ...prefs.drafts, [prefix]: s },
+                              drafts: { ...prefs.drafts, [commentKey]: s },
                             })
                           }
                           onOpen={openItem}
