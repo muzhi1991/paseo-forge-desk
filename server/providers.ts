@@ -14,6 +14,7 @@ export type Repository = Pick<
   | "reviewNotes"
   | "assets"
   | "diff"
+  | "contextLines"
   | "suggest"
   | "change"
 >;

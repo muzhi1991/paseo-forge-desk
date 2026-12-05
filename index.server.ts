@@ -57,6 +57,15 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.diff, async (i, ctx) =>
     (await repository(i, ctx)).diff(i.n, i.path, i.previous, i.head),
   );
+  server.handle(api.contextLines, async (i, ctx) =>
+    (await repository(i, ctx)).contextLines(
+      i.n,
+      i.path,
+      i.head,
+      i.start,
+      i.count,
+    ),
+  );
   server.handle(api.suggest, async (i, ctx) =>
     (await repository(i, ctx)).suggest(i.type, i.q),
   );

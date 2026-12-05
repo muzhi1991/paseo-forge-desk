@@ -1,11 +1,17 @@
 import { ForgeMarkdown } from "./markdown";
-import React, { useMemo, useState } from "react";
+import React, {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useMemo,
+  useState,
+} from "react";
 import { View, Text, Pressable, Platform, StyleSheet } from "react-native";
 import { ScrollView, Modal } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import { ActionMenu, PickerPage } from "./menu";
+import { patchRows, type Gap } from "../shared/patch";
 import {
   Action,
   Palette,
@@ -23,38 +29,142 @@ export type ReviewDraft = {
   summary: string;
   verdict: "COMMENT" | "APPROVED" | "REQUEST_CHANGES";
 };
-export function coordinates(patch: string) {
-  let old = 0,
-    line = 0,
-    inHunk = false;
-  return patch.split("\n").map((text) => {
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
-    if (h) {
-      old = +h[1];
-      line = +h[2];
-      inHunk = true;
-      return { text, old: 0, line: 0 };
-    }
-    if (!inHunk || !["+", "-", " "].includes(text[0]))
-      return { text, old: 0, line: 0 };
-    return {
-      text,
-      old: text[0] === "+" ? 0 : old++,
-      line: text[0] === "-" ? 0 : line++,
-    };
+type FileInfo = {
+  path: string;
+  previous: string;
+  added: number;
+  deleted: number;
+};
+type FileProps = { target: api.Target; item: api.Item; file: FileInfo };
+function ContextGap({ gap, target, item, file }: { gap: Gap } & FileProps) {
+  const c = useColors(),
+    read = useRpc(api.contextLines),
+    [open, setOpen] = useState(false);
+  const q = useInfiniteQuery({
+    ...readCache,
+    queryKey: [
+      ...cacheKey(target),
+      "context",
+      item.n,
+      item.head,
+      file.path,
+      gap.line,
+      gap.length,
+    ],
+    enabled: open,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const count = Math.min(40, (gap.length ?? Infinity) - pageParam);
+      if (gap.local)
+        return {
+          lines: gap.local.slice(pageParam, pageParam + count),
+          more: pageParam + count < gap.local.length,
+        };
+      return read({
+        ...target,
+        n: item.n,
+        path: file.path,
+        head: item.head,
+        start: gap.line + pageParam,
+        count,
+      });
+    },
+    getNextPageParam: (last, pages) => {
+      const seen = pages.reduce((a, p) => a + p.lines.length, 0);
+      return last.more && last.lines.length && seen < (gap.length ?? Infinity)
+        ? seen
+        : undefined;
+    },
   });
+  return (
+    <View style={{ backgroundColor: c.surface1 }}>
+      <Action
+        icon={open ? "ChevronUp" : "ChevronsUpDown"}
+        label={
+          open
+            ? "收起未修改行"
+            : gap.length
+              ? "展开 " + gap.length + " 行未修改内容"
+              : "查看后续未修改行"
+        }
+        onPress={() => setOpen(!open)}
+      />
+      {open && (
+        <>
+          {q.isLoading && <Txt muted>读取上下文…</Txt>}
+          {q.error && (
+            <>
+              <Txt>{String(q.error)}</Txt>
+              <Action
+                label="重试"
+                onPress={() =>
+                  void (q.isFetchNextPageError
+                    ? q.fetchNextPage()
+                    : q.refetch())
+                }
+              />
+            </>
+          )}
+          {q.data?.pages
+            .flatMap((p) => p.lines)
+            .map((text, i) => (
+              <View
+                key={i}
+                style={{ flexDirection: "row", paddingHorizontal: 4 }}
+              >
+                <Text
+                  style={{
+                    color: c.foregroundMuted,
+                    fontSize: 11,
+                    lineHeight: 21,
+                    width: 68,
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {gap.old + i} {gap.line + i}
+                </Text>
+                <Text
+                  selectable
+                  style={{
+                    flexShrink: 1,
+                    color: c.foreground,
+                    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+                    fontSize: 13,
+                    lineHeight: 21,
+                  }}
+                >
+                  {text || " "}
+                </Text>
+              </View>
+            ))}
+          {q.data?.pages[0].lines.length === 0 && <Txt muted>已到文件末尾</Txt>}
+          {q.hasNextPage && (
+            <Action
+              label="继续展开未修改行"
+              disabled={q.isFetching}
+              onPress={() => void q.fetchNextPage()}
+            />
+          )}
+        </>
+      )}
+    </View>
+  );
 }
 function Patch({
   patch,
   comment,
   wrap,
+  scope,
+  complete,
 }: {
+  scope: FileProps;
+  complete: boolean;
   patch: string;
   wrap: boolean;
   comment?: (old: number, line: number) => void;
 }) {
   const c = useColors(),
-    lines = useMemo(() => coordinates(patch), [patch]),
+    lines = useMemo(() => patchRows(patch, complete), [patch, complete]),
     [count, show] = useState(160);
   const mono = {
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
@@ -68,6 +178,7 @@ function Patch({
   const body = (
     <View style={{ minWidth: "100%" }}>
       {lines.slice(0, count).map((v, i) => {
+        if (v.gap) return <ContextGap key={i} gap={v.gap} {...scope} />;
         const hunk = v.text.startsWith("@@ "),
           change =
             v.line && v.text[0] === "+"
@@ -168,10 +279,28 @@ function Patch({
                 ...(wrap ? { flex: 1, minWidth: 0 } : { paddingRight: 10 }),
               }}
             >
-              {(v.old || v.line ? v.text.slice(1) : v.text).replace(
-                /\t/g,
-                "    ",
-              ) || " "}
+              {v.spans
+                ? v.spans.map((span, j) => (
+                    <Text
+                      key={j}
+                      style={
+                        span.changed
+                          ? {
+                              backgroundColor: /^#[0-9a-f]{6}$/i.test(ink)
+                                ? ink + "66"
+                                : ink,
+                              fontWeight: "600",
+                            }
+                          : undefined
+                      }
+                    >
+                      {span.text.replace(/\t/g, "    ")}
+                    </Text>
+                  ))
+                : (v.old || v.line ? v.text.slice(1) : v.text).replace(
+                    /\t/g,
+                    "    ",
+                  ) || " "}
             </Text>
           </View>
         );
@@ -196,6 +325,99 @@ function Patch({
     </>
   );
 }
+function FileBlock({
+  target,
+  item,
+  file,
+  wrap,
+  checkingHead,
+  comment,
+  ready,
+}: FileProps & {
+  wrap: boolean;
+  checkingHead: boolean;
+  comment?: (old: number, line: number) => void;
+  ready?: () => void;
+}) {
+  const c = useColors(),
+    getDiff = useRpc(api.diff);
+  const diff = useQuery({
+    ...readCache,
+    gcTime: 60_000,
+    queryKey: [...cacheKey(target), item.n, item.head, "diff", file.path],
+    enabled: !checkingHead,
+    queryFn: () =>
+      getDiff({
+        ...target,
+        n: item.n,
+        path: file.path,
+        previous: file.previous,
+        head: item.head,
+      }),
+  });
+  useEffect(() => {
+    if (!ready || (!diff.data && !diff.error)) return;
+    const frame = requestAnimationFrame(ready);
+    return () => cancelAnimationFrame(frame);
+  }, [ready, diff.data, diff.error]);
+  return (
+    <View
+      style={{
+        borderColor: c.border,
+        borderWidth: 1,
+        borderRadius: 6,
+        overflow: "hidden",
+        minWidth: 0,
+      }}
+    >
+      <View
+        style={{
+          backgroundColor: c.surface1,
+          padding: 8,
+          gap: 4,
+          borderBottomWidth: 1,
+          borderColor: c.border,
+        }}
+      >
+        <Text
+          selectable
+          style={{ fontSize: 14, fontWeight: "600", color: c.foreground }}
+        >
+          {file.path}
+        </Text>
+        <Row>
+          <Text style={{ color: c.statusSuccess }}>+{file.added}</Text>
+          <Text style={{ color: c.statusDanger }}>−{file.deleted}</Text>
+          {file.previous && file.previous !== file.path ? (
+            <Txt muted size={12}>
+              原路径 {file.previous}
+            </Txt>
+          ) : null}
+        </Row>
+      </View>
+      {diff.isLoading && <Txt muted>读取差异…</Txt>}
+      {diff.error && (
+        <>
+          <Txt>{String(diff.error)}</Txt>
+          <Action label="重试读取差异" onPress={() => void diff.refetch()} />
+        </>
+      )}
+      {diff.data?.truncated && (
+        <Txt muted>差异已截断或无法定位文本行，可在原网页查看。</Txt>
+      )}
+      {diff.data && (
+        <Patch
+          patch={diff.data.patch}
+          scope={{ target, item, file }}
+          complete={!diff.data.truncated}
+          wrap={wrap}
+          comment={diff.data.truncated ? undefined : comment}
+        />
+      )}
+    </View>
+  );
+}
+export type ReviewNavigation = { viewport: () => void };
 export function Review({
   target,
   item,
@@ -205,10 +427,14 @@ export function Review({
   canWrite,
   self,
   submit,
-  fileSelection: { page, path },
+  fileSelection,
+  viewportInfo,
+  navigationRef,
   setFileSelection,
   checkingHead,
 }: {
+  viewportInfo: () => { y: number; height: number };
+  navigationRef: React.Ref<ReviewNavigation>;
   checkingHead: boolean;
   fileSelection: { page: number; path: string };
   setFileSelection: (v: { page: number; path: string }) => void;
@@ -223,152 +449,156 @@ export function Review({
 }) {
   const c = useColors(),
     getFiles = useRpc(api.files),
-    getDiff = useRpc(api.diff),
     [wrap, setWrap] = useState(true),
     [relocate, setRelocate] = useState(-1),
     [form, formSet] = useState(false),
     [edit, setEdit] = useState<{ note: api.Note; index: number } | null>(null);
-  const key = [...cacheKey(target), item.n, item.head],
-    files = useQuery({
-      ...readCache,
-      queryKey: [...key, "files", page],
-      queryFn: () => getFiles({ ...target, n: item.n, page }),
-    }),
-    file = files.data?.find((f) => f.path === path) || files.data?.[0];
-  const diff = useQuery({
+  const files = useInfiniteQuery({
     ...readCache,
-    gcTime: 60_000,
-    queryKey: [...key, "diff", file?.path],
-    enabled: !!file && !checkingHead,
-    queryFn: () =>
-      getDiff({
-        ...target,
-        n: item.n,
-        path: file!.path,
-        previous: file!.previous,
-        head: item.head,
-      }),
+    queryKey: [...cacheKey(target), item.n, item.head, "changed-files"],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      getFiles({ ...target, n: item.n, page: pageParam }),
+    getNextPageParam: (last, pages) =>
+      last.length && last.at(-1)?.path !== pages.at(-2)?.at(-1)?.path
+        ? pages.length + 1
+        : undefined,
   });
+  const all = useMemo(
+    () =>
+      Array.from(
+        new Map(files.data?.pages.flat().map((f) => [f.path, f])).values(),
+      ),
+    [files.data],
+  );
+  const [count, setCount] = useState(() =>
+    Math.max(1, all.findIndex((f) => f.path === fileSelection.path) + 1),
+  );
+  const shown = all.slice(0, count),
+    last = shown.at(-1);
+  const root = useRef<View>(null),
+    marker = useRef<View>(null),
+    rootY = useRef(0),
+    loaded = useRef(""),
+    pending = useRef(false);
+  function check() {
+    if (
+      !last ||
+      loaded.current !== last.path ||
+      !root.current ||
+      !marker.current ||
+      pending.current ||
+      files.error ||
+      files.isFetching
+    )
+      return;
+    const container = root.current;
+    marker.current.measureLayout(container, (_x, end) => {
+      if (
+        root.current !== container ||
+        loaded.current !== last.path ||
+        pending.current
+      )
+        return;
+      const { y, height } = viewportInfo();
+      if (!height || rootY.current + end > y + height + 160) return;
+      if (count < all.length) {
+        loaded.current = "";
+        setCount(count + 1);
+        setFileSelection({
+          page: files.data?.pages.length ?? 1,
+          path: all[count].path,
+        });
+      } else if (files.hasNextPage) {
+        pending.current = true;
+        void files.fetchNextPage({ cancelRefetch: false }).finally(() => {
+          pending.current = false;
+        });
+      }
+    });
+  }
+  useImperativeHandle(navigationRef, () => ({ viewport: check }));
+  useEffect(() => {
+    check();
+  }, [files.data, files.isFetching]);
   const stale = !!draft.head && draft.head !== item.head,
     reset = () =>
       save({ head: item.head, notes: [], summary: "", verdict: "COMMENT" });
   return (
-    <View style={{ gap: 8 }}>
+    <View
+      ref={root}
+      collapsable={false}
+      onLayout={(e) => {
+        rootY.current = e.nativeEvent.layout.y;
+        check();
+      }}
+      style={{ gap: 8 }}
+    >
+      <Row>
+        <Txt muted size={12}>
+          提交 {item.head.slice(0, 10)}
+        </Txt>
+        <Action label="自动换行" active={wrap} onPress={() => setWrap(!wrap)} />
+      </Row>
+      {canWrite && (
+        <Txt muted size={11}>
+          旧行 / 新行 · 点差异行号添加行评
+        </Txt>
+      )}
+      {shown.map((file, i) => (
+        <FileBlock
+          key={file.path}
+          target={target}
+          item={item}
+          file={file}
+          wrap={wrap}
+          checkingHead={checkingHead}
+          ready={
+            i === shown.length - 1
+              ? () => {
+                  loaded.current = file.path;
+                  check();
+                }
+              : undefined
+          }
+          comment={
+            canWrite && (!stale || relocate >= 0)
+              ? (old, line) =>
+                  setEdit({
+                    index: relocate,
+                    note: {
+                      path: file.path,
+                      old,
+                      line,
+                      body: relocate >= 0 ? draft.notes[relocate].body : "",
+                      revision: item.head,
+                    },
+                  })
+              : undefined
+          }
+        />
+      ))}
       <View
-        style={{
-          borderWidth: 1,
-          borderColor: c.border,
-          borderRadius: 6,
-          overflow: "hidden",
-          minWidth: 0,
-        }}
-      >
-        <View
-          style={{
-            backgroundColor: c.surface1,
-            borderBottomWidth: 1,
-            borderColor: c.border,
-          }}
-        >
-          <ActionMenu
-            label="选择变更文件"
-            icon="FileCode"
-            caption={file?.path || "选择变更文件"}
-            options={() => ({
-              entries: [],
-              content: (close) => (
-                <PickerPage
-                  initialPage={page}
-                  queryKey={[...key, "files"]}
-                  limit={30}
-                  load={(page) => getFiles({ ...target, n: item.n, page })}
-                  entry={(f) => ({
-                    label: f.path,
-                    selected: f.path === file?.path,
-                  })}
-                  select={(f, page) => {
-                    close();
-                    setFileSelection({ page, path: f.path });
-                  }}
-                />
-              ),
-            })}
+        ref={marker}
+        collapsable={false}
+        onLayout={check}
+        style={{ height: 1 }}
+      />
+      {files.isFetching && <Txt muted>读取文件…</Txt>}
+      {files.error && (
+        <>
+          <Txt>{String(files.error)}</Txt>
+          <Action
+            label="重试读取文件"
+            onPress={() =>
+              void (files.isFetchNextPageError
+                ? files.fetchNextPage()
+                : files.refetch())
+            }
           />
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingHorizontal: 9,
-              flexWrap: "wrap",
-            }}
-          >
-            {file && (
-              <>
-                <Text style={{ color: c.statusSuccess, fontSize: 12 }}>
-                  +{file.added}
-                </Text>
-                <Text style={{ color: c.statusDanger, fontSize: 12 }}>
-                  −{file.deleted}
-                </Text>
-              </>
-            )}
-            <Txt muted size={11}>
-              提交 {item.head.slice(0, 10)}
-            </Txt>
-            <View style={{ flex: 1 }} />
-            <Action
-              label="自动换行"
-              active={wrap}
-              onPress={() => setWrap(!wrap)}
-            />
-          </View>
-          {file?.previous && file.previous !== file.path && (
-            <Txt muted size={12}>
-              原路径 {file.previous}
-            </Txt>
-          )}
-        </View>
-        {files.error && <Txt>{String(files.error)}</Txt>}
-        {files.isLoading && <Txt muted>读取文件…</Txt>}
-        {files.data?.length === 0 && <Txt muted>本页没有变更文件</Txt>}
-        {diff.error && <Txt>{String(diff.error)}</Txt>}
-        {diff.isLoading && <Txt muted>读取差异…</Txt>}
-        {diff.data?.truncated && (
-          <Txt muted>差异已截断或无法定位文本行，可在原网页查看。</Txt>
-        )}
-        {diff.data && (
-          <>
-            {canWrite && !diff.data.truncated && (!stale || relocate >= 0) && (
-              <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Txt muted size={11}>
-                  旧行 / 新行 · 点行号添加行评
-                </Txt>
-              </View>
-            )}
-            <Patch
-              key={JSON.stringify([file?.path, item.head])}
-              patch={diff.data.patch}
-              wrap={wrap}
-              comment={
-                canWrite && (!stale || relocate >= 0) && !diff.data.truncated
-                  ? (old, line) =>
-                      setEdit({
-                        index: relocate,
-                        note: {
-                          path: file!.path,
-                          old,
-                          line,
-                          body: relocate >= 0 ? draft.notes[relocate].body : "",
-                          revision: item.head,
-                        },
-                      })
-                  : undefined
-              }
-            />
-          </>
-        )}
-      </View>
+        </>
+      )}
+      {!all.length && files.data && <Txt muted>没有变更文件</Txt>}
       {stale && <Txt>PR 已更新。请核对原草稿并按新差异重新定位。</Txt>}
       {draft.notes.map((n, i) => (
         <View key={i}>

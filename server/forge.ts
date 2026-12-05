@@ -437,6 +437,35 @@ export class Forge {
     cachedDiff = { key, raw, until: Date.now() + 30000 };
     return filePatch(raw, path, previous);
   }
+  async contextLines(
+    n: number,
+    path: string,
+    head: string,
+    start: number,
+    count: number,
+  ) {
+    const parts = path.split("/");
+    if (parts.some((s) => !s || s === "." || s === ".."))
+      throw Error("无效的文件路径。");
+    await this.checkHead(n, head);
+    const raw: string = await this.call(
+      this.root +
+        "/raw/" +
+        parts.map(encodeURIComponent).join("/") +
+        "?ref=" +
+        encodeURIComponent(head),
+      "GET",
+      undefined,
+      true,
+    );
+    if (raw.includes("\0")) throw Error("二进制文件没有文本上下文。");
+    const lines = raw.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    return {
+      lines: lines.slice(start - 1, start - 1 + count),
+      more: start - 1 + count < lines.length,
+    };
+  }
   async suggest(type: "@" | "#", q: string) {
     if (type === "@") {
       const result = await this.call(

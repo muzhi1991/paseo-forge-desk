@@ -37,7 +37,7 @@ import {
   cacheKey,
   readCache,
 } from "./ui";
-import { Review } from "./review";
+import { Review, type ReviewNavigation } from "./review";
 import { Discussion, type TimelineNavigation } from "./discussion";
 const fileSelection = z.object({ page: z.number(), path: z.string() });
 const initialFile = { page: 1, path: "" };
@@ -442,6 +442,7 @@ function Desk({
   );
   const detailScroll = replyViewport.scroll;
   const readingNavigation = useRef<ThreadNavigationHandle>(null);
+  const reviewNav = useRef<ReviewNavigation>(null);
   const timelineNav = useRef<TimelineNavigation>(null);
   const touchY = useRef<number | null>(null);
   const lastInput = useRef({ direction: 0, at: 0 });
@@ -962,6 +963,7 @@ function Desk({
                 }}
                 onScroll={(e) => {
                   offset.current = Math.max(0, e.nativeEvent.contentOffset.y);
+                  reviewNav.current?.viewport();
                   const input = lastInput.current;
                   timelineNav.current?.viewport(
                     offset.current,
@@ -1100,6 +1102,12 @@ function Desk({
                     </Row>
                     {view === "files" ? (
                       <Review
+                        key={item.head}
+                        navigationRef={reviewNav}
+                        viewportInfo={() => ({
+                          y: offset.current,
+                          height: detailHeight.current,
+                        })}
                         checkingHead={detail.isRefetching}
                         fileSelection={file}
                         setFileSelection={setFile}

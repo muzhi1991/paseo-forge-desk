@@ -139,6 +139,17 @@ export const diff = defineRpc({
   input: base.extend({ n: id, path: text, previous: text, head: text }),
   output: z.object({ patch: text, truncated: z.boolean() }),
 });
+export const contextLines = defineRpc({
+  name: "desk.context-lines",
+  input: base.extend({
+    n: id,
+    path: text,
+    head: text,
+    start: id,
+    count: z.number().int().min(1).max(40),
+  }),
+  output: z.object({ lines: z.array(text), more: z.boolean() }),
+});
 export const suggest = defineRpc({
   name: "desk.suggest",
   input: base.extend({ type: z.enum(["@", "#"]), q: text }),
