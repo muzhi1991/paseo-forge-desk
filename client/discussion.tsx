@@ -1,3 +1,4 @@
+import { ActionMenu } from "./menu";
 import { uncertainWrite } from "./ui";
 import React, { useRef, useState } from "react";
 import { View, Text } from "react-native";
@@ -261,95 +262,89 @@ export function Discussion({
                 <Txt bold>{e.author}</Txt>
                 <Txt muted>{new Date(e.at).toLocaleString()}</Txt>
               </View>
-              <Button
-                label="⋯"
-                active={menu?.id === e.id}
-                onPress={() =>
-                  setMenu((current) => (current?.id === e.id ? null : e))
-                }
+              <ActionMenu
+                label="评论操作"
+                icon="Ellipsis"
+                options={() => ({
+                  entries: [
+                    ...(canWrite
+                      ? [
+                          {
+                            label: "引用回复",
+                            icon: "Quote",
+                            run: () => {
+                              save((draft ? draft + "\n\n" : "") + quote(e));
+                              setFocus((v) => v + 1);
+                            },
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "复制链接",
+                      icon: "Link",
+                      run: () =>
+                        void copied(
+                          e.url || item.url + "#issuecomment-" + e.commentId,
+                        ),
+                    },
+                    {
+                      label: "复制 Markdown",
+                      icon: "Copy",
+                      run: () => void copied(e.body),
+                    },
+                    ...(canWrite
+                      ? [
+                          {
+                            label: "在新 Issue 中引用",
+                            icon: "CircleDot",
+                            run: () => {
+                              setMenu(e);
+                              setTitle("");
+                              confirm("reference");
+                            },
+                          },
+                        ]
+                      : []),
+                    ...(canWrite && (who.write || who.login === e.author)
+                      ? [
+                          {
+                            label: "编辑",
+                            icon: "Pencil",
+                            run: () => {
+                              setEdit(e);
+                              setEditText(e.body);
+                              setEditFiles([]);
+                            },
+                          },
+                          {
+                            label: "删除",
+                            icon: "Trash2",
+                            danger: true,
+                            run: () => {
+                              setMenu(e);
+                              confirm("delete");
+                            },
+                          },
+                        ]
+                      : []),
+                  ],
+                  reactions: canWrite
+                    ? (["+1", "heart", "hooray"] as const).map((emoji, i) => ({
+                        label: ["👍", "❤️", "🎉"][i],
+                        run: () =>
+                          void run(async () => {
+                            await cmd({
+                              op: "react",
+                              cid: e.commentId,
+                              emoji,
+                              remove: false,
+                            });
+                          }),
+                      }))
+                    : undefined,
+                })}
               />
             </View>
-            {menu?.id === e.id && !pending && (
-              <View
-                style={{
-                  padding: 8,
-                  borderBottomWidth: 1,
-                  borderColor: c.border,
-                }}
-              >
-                <Row>
-                  <Button
-                    label="复制链接"
-                    onPress={() =>
-                      void copied(
-                        menu.url ||
-                          item.url + "#issuecomment-" + menu.commentId,
-                      )
-                    }
-                  />
-                  <Button
-                    label="复制 Markdown"
-                    onPress={() => void copied(menu.body)}
-                  />
-                  {canWrite && (
-                    <>
-                      <Button
-                        label="引用回复"
-                        onPress={() => {
-                          save((draft ? draft + "\n\n" : "") + quote(menu));
-                          setFocus((v) => v + 1);
-                          setMenu(null);
-                        }}
-                      />
-                      <Button
-                        label="在新 Issue 中引用"
-                        onPress={() => {
-                          setTitle("");
-                          confirm("reference");
-                        }}
-                      />
-                    </>
-                  )}
-                  {canWrite && (who.write || who.login === menu.author) && (
-                    <>
-                      <Button
-                        label="编辑"
-                        onPress={() => {
-                          setEdit(menu);
-                          setEditText(menu.body);
-                          setEditFiles([]);
-                          setMenu(null);
-                        }}
-                      />
-                      <Button label="删除" onPress={() => confirm("delete")} />
-                    </>
-                  )}
-                  {canWrite && (
-                    <Row>
-                      {(["+1", "heart", "hooray"] as const).map((emoji, i) => (
-                        <Button
-                          key={emoji}
-                          label={["👍", "❤️", "🎉"][i]}
-                          onPress={() => {
-                            const cid = menu.commentId;
-                            setMenu(null);
-                            void run(async () => {
-                              await cmd({
-                                op: "react",
-                                cid,
-                                emoji,
-                                remove: false,
-                              });
-                            });
-                          }}
-                        />
-                      ))}
-                    </Row>
-                  )}
-                  <Button label="收起" onPress={() => setMenu(null)} />
-                </Row>
-              </View>
-            )}
             <View style={{ padding: 10 }}>
               {own ? (
                 <Editor

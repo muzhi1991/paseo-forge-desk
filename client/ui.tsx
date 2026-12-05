@@ -158,3 +158,68 @@ export const uncertainWrite = (error: unknown) =>
   /HTTP (408|5\d\d)|timeout|timed out|fetch failed|network|disconnect|connection lost|结果未知/i.test(
     String(error),
   );
+
+export function Action({
+  label,
+  icon,
+  iconOnly = false,
+  active = false,
+  primary = false,
+  disabled = false,
+  onPress,
+}: {
+  label: string;
+  icon?: string;
+  iconOnly?: boolean;
+  active?: boolean;
+  primary?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const c = useColors(),
+    ink =
+      primary && !disabled ? c.surface0 : active ? c.accent : c.foregroundMuted;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled, selected: active }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 36,
+        minWidth: iconOnly ? 38 : 0,
+        maxWidth: "100%",
+        flexShrink: iconOnly ? 0 : 1,
+        paddingHorizontal: iconOnly ? 4 : 9,
+        flexDirection: "row",
+        gap: 5,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: 5,
+        backgroundColor: primary
+          ? disabled
+            ? c.surface2
+            : c.accent
+          : pressed
+            ? c.surface2
+            : "transparent",
+      })}
+    >
+      {icon && <Icon name={icon} size={16} color={ink} />}
+      {!iconOnly && (
+        <Text
+          numberOfLines={1}
+          style={{
+            flexShrink: 1,
+            color: ink,
+            fontSize: 13,
+            fontWeight: active || primary ? "600" : "400",
+          }}
+        >
+          {label}
+        </Text>
+      )}
+    </Pressable>
+  );
+}

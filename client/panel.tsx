@@ -1,4 +1,5 @@
-import { uncertainWrite } from "./ui";
+import { MenuHost } from "./menu";
+import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import {
@@ -101,20 +102,22 @@ export function Panel(props: PluginWorkspacePanelProps) {
           backgroundColor: props.theme.colors.surface0,
         }}
       >
-        <Row>
-          <Button
-            icon="GitFork"
-            label={
-              selected
-                ? selected.connection + " / " + selected.repo
-                : "选择仓库"
-            }
-            onPress={() => setChoose(!choose)}
-          />
-          {q.error && (
-            <Button label="重试连接" onPress={() => void q.refetch()} />
-          )}
-        </Row>
+        {(width >= 700 || !selected) && (
+          <Row>
+            <Action
+              icon="GitFork"
+              label={
+                selected
+                  ? selected.connection + " / " + selected.repo
+                  : "选择仓库"
+              }
+              onPress={() => setChoose(!choose)}
+            />
+            {q.error && (
+              <Button label="重试连接" onPress={() => void q.refetch()} />
+            )}
+          </Row>
+        )}
         {q.error && <Txt>{String(q.error)}</Txt>}
         {q.isLoading && <Txt muted>读取连接…</Txt>}
         {(choose || !selected) && q.data && (
@@ -159,20 +162,27 @@ export function Panel(props: PluginWorkspacePanelProps) {
           </View>
         )}
         {selected && (
-          <Desk
+          <MenuHost
             key={[props.workspaceId, selected.connection, selected.repo].join(
               "/",
             )}
-            target={{
-              workspaceId: props.workspaceId,
-              connection: selected.connection,
-              repo: selected.repo,
-            }}
-            wide={width >= 700}
-            width={width}
-            prefs={prefs}
-            save={save}
-          />
+          >
+            <Desk
+              key={[props.workspaceId, selected.connection, selected.repo].join(
+                "/",
+              )}
+              target={{
+                workspaceId: props.workspaceId,
+                connection: selected.connection,
+                repo: selected.repo,
+              }}
+              onRepository={() => setChoose((v) => !v)}
+              wide={width >= 700}
+              width={width}
+              prefs={prefs}
+              save={save}
+            />
+          </MenuHost>
         )}
       </View>
     </Palette.Provider>
@@ -180,12 +190,14 @@ export function Panel(props: PluginWorkspacePanelProps) {
 }
 type Prefs = z.infer<typeof persisted>;
 function Desk({
+  onRepository,
   target,
   wide,
   width,
   prefs,
   save,
 }: {
+  onRepository: () => void;
   target: api.Target;
   wide: boolean;
   width: number;
@@ -302,12 +314,68 @@ function Desk({
     open: 0,
     closed: 0,
   };
+  const repoControl = (
+    <Action label={target.repo} icon="GitFork" onPress={onRepository} />
+  );
+  const navigation = (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        borderBottomWidth: 1,
+        borderColor: c.border,
+      }}
+    >
+      <Action
+        label="返回列表"
+        icon="ChevronLeft"
+        iconOnly={!wide}
+        onPress={() => {
+          select(null);
+          setHideList(false);
+        }}
+      />
+      {!wide && (
+        <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+          {repoControl}
+        </View>
+      )}
+      {wide && (
+        <Action
+          label={hideList ? "显示列表" : "收起列表"}
+          onPress={() => setHideList(!hideList)}
+        />
+      )}
+      <Action
+        label="刷新"
+        icon="RefreshCw"
+        iconOnly
+        onPress={() => void refresh()}
+      />
+      {item && (
+        <Action
+          label="打开原网页"
+          icon="ExternalLink"
+          iconOnly
+          onPress={() => void openLink(item.url)}
+        />
+      )}
+    </View>
+  );
   const listView = (
     <ScrollView
       keyboardShouldPersistTaps="handled"
       style={{ flex: 1 }}
       contentContainerStyle={{ gap: 8, padding: 5 }}
     >
+      {!wide && (
+        <Row>
+          {repoControl}
+          <Txt muted size={12}>
+            {who.data?.login}
+          </Txt>
+        </Row>
+      )}
       <Row>
         {(["issue", "pull", "milestone"] as const).map((m, i) => (
           <Button
@@ -419,7 +487,7 @@ function Desk({
   );
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      {who.data && (
+      {wide && who.data && (
         <Txt muted>
           {who.data.login}
           {who.data.archived ? " · 已归档" : ""}
@@ -452,35 +520,14 @@ function Desk({
             key={selected.kind + selected.n}
             style={{ flex: 1, minWidth: 0, minHeight: 0 }}
           >
-            <Row>
-              <Button
-                label="返回列表"
-                onPress={() => {
-                  select(null);
-                  setHideList(false);
-                }}
-              />
-              {wide && (
-                <Button
-                  label={hideList ? "显示列表" : "收起列表"}
-                  onPress={() => setHideList(!hideList)}
-                />
-              )}
-              <Button label="刷新" onPress={() => void refresh()} />
-              {item && (
-                <Button
-                  label="打开原网页"
-                  icon="ExternalLink"
-                  onPress={() => void openLink(item.url)}
-                />
-              )}
-            </Row>
+            {wide && navigation}
             <ScrollView
               key={selected.kind + selected.n}
               keyboardShouldPersistTaps="handled"
               style={{ flex: 1 }}
               contentContainerStyle={{ gap: 10, padding: 5 }}
             >
+              {!wide && navigation}
               {unknownReview === selected.n && (
                 <Button
                   label="审查结果待核对 · 已检查远端后解锁"
@@ -491,22 +538,28 @@ function Desk({
               {detail.error && <Txt>{String(detail.error)}</Txt>}
               {item && who.data && (
                 <>
-                  <Txt bold size={20}>
+                  <Txt bold size={wide ? 20 : 17}>
                     {item.title} #{item.n}
                   </Txt>
                   <Txt muted>
-                    {item.state} · {item.author} {item.branch}{" "}
-                    {item.labels.join(" · ")}{" "}
+                    {
+                      { open: "开放", closed: "已关闭", merged: "已合并" }[
+                        item.state
+                      ]
+                    }{" "}
+                    · {item.author} {item.branch} {item.labels.join(" · ")}{" "}
                     {item.assignees.map((a) => "@" + a).join(" ")}
                   </Txt>
                   <Row>
-                    <Button
-                      active={view === "discussion"}
-                      label="讨论"
-                      onPress={() => setView("discussion")}
-                    />
                     {item.kind === "pull" && (
-                      <Button
+                      <Action
+                        active={view === "discussion"}
+                        label="讨论"
+                        onPress={() => setView("discussion")}
+                      />
+                    )}
+                    {item.kind === "pull" && (
+                      <Action
                         active={view === "files"}
                         label="文件变更"
                         onPress={() => setView("files")}
@@ -516,7 +569,8 @@ function Desk({
                       <Txt muted>里程碑 #{item.milestone}</Txt>
                     )}
                     {writable && (
-                      <Button
+                      <Action
+                        icon="Milestone"
                         label={
                           item.milestone
                             ? "里程碑 #" + item.milestone

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, View, ScrollView } from "react-native";
 import { Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
 import {
   Button,
+  Action,
   Field,
   Row,
   Txt,
@@ -15,7 +16,7 @@ import {
 } from "./ui";
 import { bindFiles, pickFiles, type Attachment } from "./attachment";
 const tools = [
-  ["B", "**", "**"],
+  ["粗体", "**", "**"],
   ["斜体", "*", "*"],
   ["标题", "### ", ""],
   ["引用", "> ", ""],
@@ -124,27 +125,74 @@ export function Editor({
   return (
     <View
       style={{
-        gap: 7,
+        gap: 3,
         borderWidth: 1,
         borderRadius: 6,
         borderColor: c.border,
-        padding: 9,
+        padding: 6,
         backgroundColor: c.surface0,
       }}
     >
-      <Row>
-        <Button label="撰写" active={!preview} onPress={() => mode(false)} />
-        <Button label="预览" active={preview} onPress={() => mode(true)} />
-      </Row>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          borderBottomWidth: 1,
+          borderColor: c.border,
+        }}
+      >
+        {(["撰写", "预览"] as const).map((label, i) => (
+          <View
+            key={label}
+            style={{
+              borderBottomWidth: 2,
+              borderColor: preview === !!i ? c.accent : "transparent",
+            }}
+          >
+            <Action
+              label={label}
+              active={preview === !!i}
+              onPress={() => mode(!!i)}
+            />
+          </View>
+        ))}
+      </View>
       {preview ? (
-        <Markdown>{value || "尚无内容"}</Markdown>
+        <View style={{ minHeight: 94, padding: 8 }}>
+          <Markdown>{value || "尚无内容"}</Markdown>
+        </View>
       ) : (
         <>
-          <Row>
-            {tools.map(([label, l, r]) => (
-              <Button key={label} label={label} onPress={() => insert(l, r)} />
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{ alignItems: "center" }}
+          >
+            {tools.map(([label, l, r], i) => (
+              <Action
+                key={label}
+                label={label}
+                icon={
+                  [
+                    "Bold",
+                    "Italic",
+                    "Heading",
+                    "Quote",
+                    "Code",
+                    "Link",
+                    "List",
+                    "ListChecks",
+                    "Table",
+                    "Sigma",
+                  ][i]
+                }
+                iconOnly
+                onPress={() => insert(l, r)}
+              />
             ))}
-          </Row>
+          </ScrollView>
           <Field
             ref={input}
             multiline
@@ -192,7 +240,7 @@ export function Editor({
               }
             }}
             placeholder="写评论，@ 提及账号，# 引用任务"
-            style={{ minHeight: 94, textAlignVertical: "top" }}
+            style={{ minHeight: 100, textAlignVertical: "top", borderWidth: 0 }}
           />
           {!!candidates.length && (
             <Row>
@@ -208,24 +256,6 @@ export function Editor({
           )}
         </>
       )}
-      <Row>
-        <Button
-          label="添加附件"
-          disabled={busy}
-          onPress={() => {
-            if (
-              Platform.OS !== "web" ||
-              !pickFiles(input.current, add, (s) => toast.error(s))
-            )
-              pathShow(true);
-          }}
-        />
-        <Button
-          label="工作区文件"
-          disabled={busy}
-          onPress={() => pathShow(!pathOpen)}
-        />
-      </Row>
       {pathOpen && (
         <>
           <Field
@@ -262,15 +292,46 @@ export function Editor({
           gap: 6,
         }}
       >
-        {onCancel && <Button label="取消" disabled={busy} onPress={onCancel} />}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            marginRight: "auto",
+          }}
+        >
+          <Action
+            label="添加附件"
+            icon="Paperclip"
+            iconOnly
+            disabled={busy}
+            onPress={() => {
+              if (
+                Platform.OS !== "web" ||
+                !pickFiles(input.current, add, (s) => toast.error(s))
+              )
+                pathShow(!pathOpen);
+            }}
+          />
+          {Platform.OS === "web" && (
+            <Action
+              label="工作区文件"
+              icon="FolderOpen"
+              iconOnly
+              disabled={busy}
+              onPress={() => pathShow(!pathOpen)}
+            />
+          )}
+        </View>
+        {onCancel && <Action label="取消" disabled={busy} onPress={onCancel} />}
         {onState && (
-          <Button
+          <Action
             label={(value.trim() || files.length ? "评论并" : "") + stateLabel}
             disabled={busy}
             onPress={onState}
           />
         )}
-        <Button
+        <Action
+          primary
           label={editing ? "保存修改" : "发表评论"}
           active
           disabled={busy || (!value.trim() && (editing || !files.length))}
