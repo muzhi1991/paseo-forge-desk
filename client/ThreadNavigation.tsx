@@ -7,12 +7,14 @@ export type ThreadNavigationHandle = { onScroll: () => void };
 
 export function ThreadNavigation({
   navigationRef,
+  backLabel,
   back,
   top,
   bottom,
   loading,
 }: {
   navigationRef: React.Ref<ThreadNavigationHandle>;
+  backLabel: string;
   back: () => void;
   top: () => void;
   bottom: () => void;
@@ -42,7 +44,7 @@ export function ThreadNavigation({
   );
   const expanded = pinned || reading || loading;
   const controls = [
-    { label: "返回列表", icon: "ChevronLeft", run: back },
+    { label: backLabel, icon: "ChevronLeft", run: back },
     { label: "回到顶部", icon: "ArrowUpToLine", run: top },
     {
       label: loading ? "加载讨论中" : "跳到底部",

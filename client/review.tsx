@@ -1,6 +1,7 @@
+import { ForgeMarkdown } from "./markdown";
 import React, { useState } from "react";
 import { View, Text } from "react-native";
-import { ScrollView, Modal, Markdown } from "@getpaseo/plugin/client/ui";
+import { ScrollView, Modal } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -176,7 +177,7 @@ export function Review({
           <Txt muted>
             {n.path} · {n.line ? "新行 " + n.line : "旧行 " + n.old}
           </Txt>
-          <Markdown>{n.body}</Markdown>
+          <ForgeMarkdown>{n.body}</ForgeMarkdown>
           {stale && n.revision !== item.head && (
             <Button
               label={relocate === i ? "请选择目标文件和行" : "重新定位此行评"}

@@ -1,6 +1,7 @@
+import { ForgeMarkdown } from "./markdown";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View, ScrollView } from "react-native";
-import { Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -172,7 +173,7 @@ export function Editor({
       </View>
       {preview ? (
         <View style={{ minHeight: 94, padding: 8 }}>
-          <Markdown>{value || "尚无内容"}</Markdown>
+          <ForgeMarkdown>{value || "尚无内容"}</ForgeMarkdown>
         </View>
       ) : (
         <>

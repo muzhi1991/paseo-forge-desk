@@ -137,12 +137,11 @@ export const cacheKey = (t: Target) =>
   ["forge-desk", t.workspaceId, t.connection, t.repo] as const;
 export function useLink(repoUrl: string) {
   const toast = useToast();
-  return async (raw: string) => {
+  return async (raw: string, base = repoUrl) => {
     try {
-      const url = new URL(raw);
+      const url = new URL(raw, base || undefined);
       if (
         !["https:", "http:"].includes(url.protocol) ||
-        url.origin !== new URL(repoUrl).origin ||
         url.username ||
         url.password
       )

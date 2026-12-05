@@ -152,3 +152,54 @@ test("timeline links attachment metadata by comment ID and retains fallback for 
   assert.equal(withFile.attachments[0].name, "sample.txt");
   assert.equal(unknown.attachments, undefined);
 });
+
+test("thread links only route exact supported repository pages", async () => {
+  const { itemLink } = await import("../shared/links.ts");
+  const repo = "https://forge.example.org:8123/git/team/project",
+    page = repo + "/issues/17";
+  assert.deepEqual(itemLink("../pulls/29", repo, page), {
+    n: 29,
+    kind: "pull",
+    view: "discussion",
+  });
+  assert.deepEqual(itemLink("/git/team/project/pulls/29/files", repo, page), {
+    n: 29,
+    kind: "pull",
+    view: "files",
+  });
+  assert.deepEqual(itemLink(repo + "/issues/17/", repo, page), {
+    n: 17,
+    kind: "issue",
+    view: "discussion",
+  });
+  for (const url of [
+    repo + "/pulls/29#issuecomment-5",
+    repo + "/issues/17?filter=x",
+    repo + "2/pulls/29",
+    "https://forge.example.org/git/team/project/issues/17",
+    "https://elsewhere.example.org/issues/17",
+    "javascript:alert(1)",
+    repo + "/commit/abc",
+    repo + "/issues/0",
+  ])
+    assert.equal(itemLink(url, repo, page), null);
+});
+
+test("a numeric issue reference can open a PR with review metadata", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const f = new Forge({ ...conn, token: "dummy" }, "team/project");
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    return Response.json(
+      path.endsWith("/issues/29")
+        ? { number: 29, pull_request: {} }
+        : { number: 29, title: "Review", state: "open", head: { sha: "abc" } },
+    );
+  });
+  const item = await f.item(29, "issue");
+  assert.equal(item.kind, "pull");
+  assert.equal(item.head, "abc");
+  assert.ok(paths[1].endsWith("/pulls/29"));
+});

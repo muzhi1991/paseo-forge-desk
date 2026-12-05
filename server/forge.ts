@@ -196,11 +196,12 @@ export class Forge {
     const rows = await this.req("/issues?" + params);
     return rows.map((o: Obj) => mapItem(o, kind)) as Item[];
   }
-  async item(n: number, kind: Item["kind"]) {
-    return mapItem(
-      await this.req("/" + (kind === "pull" ? "pulls" : "issues") + "/" + n),
-      kind,
+  async item(n: number, kind: Item["kind"]): Promise<Item> {
+    const row = await this.req(
+      "/" + (kind === "pull" ? "pulls" : "issues") + "/" + n,
     );
+    if (kind === "issue" && row.pull_request) return this.item(n, "pull");
+    return mapItem(row, kind);
   }
   async timeline(n: number, page: number): Promise<Event[]> {
     const rows = await this.req(

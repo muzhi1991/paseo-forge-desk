@@ -1,14 +1,9 @@
+import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { ActionMenu } from "./menu";
 import { uncertainWrite } from "./ui";
 import React, { useImperativeHandle, useRef, useState } from "react";
 import { View, Text } from "react-native";
-import {
-  Icon,
-  Markdown,
-  copyText,
-  Modal,
-  useToast,
-} from "@getpaseo/plugin/client/ui";
+import { Icon, copyText, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
 import {
   useInfiniteQuery,
@@ -16,7 +11,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import { Button, Field, Row, Txt, useColors, cacheKey, useLink } from "./ui";
+import { Button, Field, Row, Txt, useColors, cacheKey } from "./ui";
 import { Editor } from "./editor";
 import type { Attachment } from "./attachment";
 type Who = { login: string; write: boolean; archived: boolean; url: string };
@@ -61,7 +56,7 @@ export function Discussion({
 }) {
   const c = useColors(),
     toast = useToast(),
-    open = useLink(who.url),
+    open = React.useContext(ForgeLinks).follow,
     query = useQueryClient(),
     read = useRpc(api.timeline),
     write = useRpc(api.mutate);
@@ -252,7 +247,7 @@ export function Discussion({
                 !!e.target && <Txt>{e.target}</Txt>
               )}
               {e.type === "review" && e.body ? (
-                <Markdown>{e.body}</Markdown>
+                <ForgeMarkdown>{e.body}</ForgeMarkdown>
               ) : null}
               {e.reviewId > 0 && (
                 <ReviewNotes
@@ -399,7 +394,7 @@ export function Discussion({
                 />
               ) : (
                 <>
-                  <Markdown>{e.body}</Markdown>
+                  <ForgeMarkdown>{e.body}</ForgeMarkdown>
                   <Assets
                     target={target}
                     cid={e.commentId}
@@ -580,7 +575,7 @@ function ReviewNotes({
             {r.path} · {r.line}
           </Txt>
           <Txt muted>{r.author}</Txt>
-          <Markdown>{r.body}</Markdown>
+          <ForgeMarkdown>{r.body}</ForgeMarkdown>
           {reply && <Button label="引用到讨论" onPress={() => reply(r)} />}
         </View>
       ))}

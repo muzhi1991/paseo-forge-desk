@@ -2,18 +2,14 @@ import {
   ThreadNavigation,
   type ThreadNavigationHandle,
 } from "./ThreadNavigation";
+import { itemLink } from "../shared/links";
+import { ForgeLinks, ForgeMarkdown } from "./markdown";
 import { useReplyViewport } from "./useReplyViewport";
 import { MenuHost } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import {
-  Icon,
-  ScrollView,
-  Markdown,
-  useToast,
-  Modal,
-} from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, useToast, Modal } from "@getpaseo/plugin/client/ui";
 import {
   useRpc,
   useTabState,
@@ -283,7 +279,39 @@ function Desk({
     selected?.n,
   ]);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
+  const history = useRef<
+    Array<{
+      n: number;
+      kind: api.Item["kind"];
+      view: typeof view;
+      offset: number;
+    }>
+  >([]);
+  const detailHeight = useRef(0);
+  const offset = useRef(0),
+    restore = useRef<number | null>(null);
+  function openItem(
+    n: number,
+    kind: api.Item["kind"],
+    nextView: typeof view = "discussion",
+  ) {
+    if (selected?.n === n && view === nextView) return;
+    if (selected)
+      history.current.push({ ...selected, view, offset: offset.current });
+    choose(n, kind);
+    setView(nextView);
+  }
+  function follow(raw: string) {
+    const repo = who.data?.url;
+    if (!repo) return;
+    const page = item?.url || repo.replace(/\/+$/, "") + "/",
+      to = itemLink(raw, repo, page);
+    if (to) openItem(to.n, to.kind, to.view);
+    else void openLink(raw, page);
+  }
   function choose(n: number, kind: api.Item["kind"]) {
+    offset.current = 0;
+    restore.current = null;
     select({ n, kind });
     setView("discussion");
     setAssign(false);
@@ -296,7 +324,7 @@ function Desk({
       await write({
         ...target,
         n: selected?.n || 1,
-        kind: selected?.kind || "issue",
+        kind: item?.kind || selected?.kind || "issue",
         command,
       });
       success();
@@ -340,7 +368,15 @@ function Desk({
       if (current()) setJumping(false);
     }
   }
+  const backLabel = history.current.length ? "返回上一页" : "返回列表";
   function goBack() {
+    const prev = history.current.pop();
+    if (prev) {
+      choose(prev.n, prev.kind);
+      setView(prev.view);
+      restore.current = prev.offset;
+      return;
+    }
     select(null);
     setHideList(false);
   }
@@ -367,7 +403,7 @@ function Desk({
       }}
     >
       <Action
-        label="返回列表"
+        label={backLabel}
         icon="ChevronLeft"
         iconOnly={!wide}
         onPress={goBack}
@@ -433,6 +469,7 @@ function Desk({
             accessibilityRole="tab"
             accessibilityState={{ selected: mode === m }}
             onPress={() => {
+              history.current = [];
               setMode(m);
               setPage(1);
               setFilter(0);
@@ -487,7 +524,7 @@ function Desk({
                 {m.state} · {m.closed}/{m.closed + m.open} 已关闭 ·{" "}
                 {m.due || "无截止日期"}
               </Txt>
-              <Markdown>{m.description}</Markdown>
+              <ForgeMarkdown>{m.description}</ForgeMarkdown>
               <Row>
                 <Button
                   label="关联议题"
@@ -597,7 +634,10 @@ function Desk({
                 key={row.n}
                 accessibilityRole="button"
                 accessibilityLabel={"#" + row.n + " " + row.title}
-                onPress={() => choose(row.n, row.kind)}
+                onPress={() => {
+                  history.current = [];
+                  choose(row.n, row.kind);
+                }}
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   gap: 10,
@@ -640,264 +680,292 @@ function Desk({
     </ScrollView>
   );
   return (
-    <View style={{ flex: 1, minHeight: 0 }}>
-      {wide && who.data && (
-        <Txt muted>
-          {who.data.login}
-          {who.data.archived ? " · 已归档" : ""}
-        </Txt>
-      )}
-      {who.error && <Txt>{String(who.error)}</Txt>}
-      <View
-        style={{
-          flex: 1,
-          minHeight: 0,
-          flexDirection: wide ? "row" : "column",
-          gap: 8,
-        }}
-      >
-        {
-          <View
-            style={
-              selected && (!wide || hideList)
-                ? { display: "none" }
-                : wide && selected
-                  ? { width: width >= 960 ? 290 : 218 }
-                  : { flex: 1 }
-            }
-          >
-            {listView}
-          </View>
-        }
-        {selected && (
-          <View
-            ref={replyViewport.panel}
-            collapsable={false}
-            onLayout={replyViewport.measure}
-            key={selected.kind + selected.n}
-            style={{ flex: 1, minWidth: 0, minHeight: 0 }}
-          >
-            {wide && navigation}
-            <ScrollView
-              ref={detailScroll}
-              onScroll={
-                !wide ? () => readingNavigation.current?.onScroll() : undefined
+    <ForgeLinks.Provider
+      value={{
+        repo: who.data?.url || "",
+        page: item?.url || who.data?.url + "/",
+        follow,
+      }}
+    >
+      <View style={{ flex: 1, minHeight: 0 }}>
+        {wide && who.data && (
+          <Txt muted>
+            {who.data.login}
+            {who.data.archived ? " · 已归档" : ""}
+          </Txt>
+        )}
+        {who.error && <Txt>{String(who.error)}</Txt>}
+        <View
+          style={{
+            flex: 1,
+            minHeight: 0,
+            flexDirection: wide ? "row" : "column",
+            gap: 8,
+          }}
+        >
+          {
+            <View
+              style={
+                selected && (!wide || hideList)
+                  ? { display: "none" }
+                  : wide && selected
+                    ? { width: width >= 960 ? 290 : 218 }
+                    : { flex: 1 }
               }
-              scrollEventThrottle={80}
-              onLayout={replyViewport.reveal}
-              key={selected.kind + selected.n}
-              keyboardShouldPersistTaps="handled"
-              style={{ flex: 1 }}
-              contentContainerStyle={{ gap: 10, padding: 5 }}
             >
-              {!wide && navigation}
-              {unknownReview === selected.n && (
-                <Button
-                  label="审查结果待核对 · 已检查远端后解锁"
-                  onPress={() => setUnknownReview(0)}
-                />
-              )}
-              {detail.isFetching && <Txt muted>读取详情…</Txt>}
-              {detail.error && <Txt>{String(detail.error)}</Txt>}
-              {item && who.data && (
-                <>
-                  <Txt bold size={wide ? 20 : 17}>
-                    <Text style={{ color: c.accent }}>#{item.n}</Text>{" "}
-                    {item.title}
-                  </Txt>
-                  <Txt muted>
-                    {
-                      { open: "开放", closed: "已关闭", merged: "已合并" }[
-                        item.state
-                      ]
-                    }{" "}
-                    · {item.author} {item.branch} {item.labels.join(" · ")}{" "}
-                    {item.assignees.map((a) => "@" + a).join(" ")}
-                  </Txt>
-                  <Row>
-                    {item.kind === "pull" && (
-                      <Action
-                        active={view === "discussion"}
-                        label="讨论"
-                        onPress={() => setView("discussion")}
-                      />
-                    )}
-                    {item.kind === "pull" && (
-                      <Action
-                        active={view === "files"}
-                        label="文件变更"
-                        onPress={() => setView("files")}
-                      />
-                    )}
-                    {writable ? (
-                      <Action
-                        icon="Milestone"
-                        label={
-                          "里程碑 · " +
-                          (item.milestoneTitle ||
-                            (item.milestone ? "#" + item.milestone : "未设置"))
-                        }
-                        onPress={() => {
-                          setMsPage(1);
-                          setAssign(!assign);
-                        }}
-                      />
-                    ) : (
-                      <Txt muted>
-                        里程碑 ·{" "}
-                        {item.milestoneTitle ||
-                          (item.milestone ? "#" + item.milestone : "未设置")}
-                      </Txt>
-                    )}
-                  </Row>
-                  {assign && writable && (
-                    <View>
-                      <Button
-                        label="移除里程碑"
-                        onPress={() =>
-                          void change({ op: "assign", milestone: 0 }, () =>
-                            setAssign(false),
-                          )
-                        }
-                      />
-                      {ms.data?.map((m) => (
+              {listView}
+            </View>
+          }
+          {selected && (
+            <View
+              ref={replyViewport.panel}
+              collapsable={false}
+              onLayout={replyViewport.measure}
+              key={selected.kind + selected.n}
+              style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+            >
+              {wide && navigation}
+              <ScrollView
+                ref={detailScroll}
+                onScroll={(e) => {
+                  offset.current = Math.max(0, e.nativeEvent.contentOffset.y);
+                  if (!wide) readingNavigation.current?.onScroll();
+                }}
+                onScrollBeginDrag={() => {
+                  restore.current = null;
+                }}
+                onContentSizeChange={(_w, h) => {
+                  const y = restore.current;
+                  if (y !== null && item && h >= y) {
+                    detailScroll.current?.scrollTo({ y, animated: false });
+                    if (h >= y + detailHeight.current) restore.current = null;
+                  }
+                }}
+                scrollEventThrottle={80}
+                onLayout={(e) => {
+                  detailHeight.current = e.nativeEvent.layout.height;
+                  replyViewport.reveal();
+                }}
+                key={selected.kind + selected.n}
+                keyboardShouldPersistTaps="handled"
+                style={{ flex: 1 }}
+                contentContainerStyle={{ gap: 10, padding: 5 }}
+              >
+                {!wide && navigation}
+                {unknownReview === selected.n && (
+                  <Button
+                    label="审查结果待核对 · 已检查远端后解锁"
+                    onPress={() => setUnknownReview(0)}
+                  />
+                )}
+                {detail.isFetching && <Txt muted>读取详情…</Txt>}
+                {detail.error && <Txt>{String(detail.error)}</Txt>}
+                {item && who.data && (
+                  <>
+                    <Txt bold size={wide ? 20 : 17}>
+                      <Text style={{ color: c.accent }}>#{item.n}</Text>{" "}
+                      {item.title}
+                    </Txt>
+                    <Txt muted>
+                      {
+                        { open: "开放", closed: "已关闭", merged: "已合并" }[
+                          item.state
+                        ]
+                      }{" "}
+                      · {item.author} {item.branch} {item.labels.join(" · ")}{" "}
+                      {item.assignees.map((a) => "@" + a).join(" ")}
+                    </Txt>
+                    <Row>
+                      {item.kind === "pull" && (
+                        <Action
+                          active={view === "discussion"}
+                          label="讨论"
+                          onPress={() => setView("discussion")}
+                        />
+                      )}
+                      {item.kind === "pull" && (
+                        <Action
+                          active={view === "files"}
+                          label="文件变更"
+                          onPress={() => setView("files")}
+                        />
+                      )}
+                      {writable ? (
+                        <Action
+                          icon="Milestone"
+                          label={
+                            "里程碑 · " +
+                            (item.milestoneTitle ||
+                              (item.milestone
+                                ? "#" + item.milestone
+                                : "未设置"))
+                          }
+                          onPress={() => {
+                            setMsPage(1);
+                            setAssign(!assign);
+                          }}
+                        />
+                      ) : (
+                        <Txt muted>
+                          里程碑 ·{" "}
+                          {item.milestoneTitle ||
+                            (item.milestone ? "#" + item.milestone : "未设置")}
+                        </Txt>
+                      )}
+                    </Row>
+                    {assign && writable && (
+                      <View>
                         <Button
-                          key={m.id}
-                          label={m.title}
+                          label="移除里程碑"
                           onPress={() =>
-                            void change({ op: "assign", milestone: m.id }, () =>
+                            void change({ op: "assign", milestone: 0 }, () =>
                               setAssign(false),
                             )
                           }
                         />
-                      ))}
-                      <Pages
-                        page={msPage}
-                        next={!!ms.data?.length}
-                        set={setMsPage}
-                      />
-                    </View>
-                  )}
-                  {view === "files" ? (
-                    <Review
-                      target={target}
-                      item={item}
-                      draft={
-                        prefs.reviews[prefix] || {
-                          head: "",
-                          notes: [],
-                          summary: "",
-                          verdict: "COMMENT",
-                        }
-                      }
-                      save={(v) =>
-                        save({
-                          ...prefs,
-                          reviews: { ...prefs.reviews, [prefix]: v },
-                        })
-                      }
-                      busy={busy || unknownReview === selected.n}
-                      self={who.data.login === item.author}
-                      canWrite={!who.data.archived && item.state === "open"}
-                      submit={(cmd, done) => void change(cmd, done)}
-                    />
-                  ) : (
-                    <>
-                      <Markdown>{item.body}</Markdown>
-                      <Discussion
-                        navigationRef={timelineNav}
-                        onReplyFocus={replyViewport.focusReply}
-                        onReplyBlur={replyViewport.blurReply}
+                        {ms.data?.map((m) => (
+                          <Button
+                            key={m.id}
+                            label={m.title}
+                            onPress={() =>
+                              void change(
+                                { op: "assign", milestone: m.id },
+                                () => setAssign(false),
+                              )
+                            }
+                          />
+                        ))}
+                        <Pages
+                          page={msPage}
+                          next={!!ms.data?.length}
+                          set={setMsPage}
+                        />
+                      </View>
+                    )}
+                    {view === "files" ? (
+                      <Review
                         target={target}
                         item={item}
-                        who={who.data}
-                        draft={prefs.drafts[prefix] || ""}
-                        save={(s) =>
+                        draft={
+                          prefs.reviews[prefix] || {
+                            head: "",
+                            notes: [],
+                            summary: "",
+                            verdict: "COMMENT",
+                          }
+                        }
+                        save={(v) =>
                           save({
                             ...prefs,
-                            drafts: { ...prefs.drafts, [prefix]: s },
+                            reviews: { ...prefs.reviews, [prefix]: v },
                           })
                         }
-                        onOpen={choose}
+                        busy={busy || unknownReview === selected.n}
+                        self={who.data.login === item.author}
+                        canWrite={!who.data.archived && item.state === "open"}
+                        submit={(cmd, done) => void change(cmd, done)}
                       />
-                    </>
-                  )}
-                </>
-              )}
-            </ScrollView>
-            {!wide && !replyViewport.isFocused && (
-              <ThreadNavigation
-                navigationRef={readingNavigation}
-                back={goBack}
-                top={() => {
-                  jumpToken.current++;
-                  setJumping(false);
-                  detailScroll.current?.scrollTo({ y: 0, animated: true });
-                }}
-                bottom={() => void jumpToEnd()}
-                loading={jumping}
-              />
-            )}
-            {replyViewport.inset > 0 && (
-              <View style={{ height: replyViewport.inset, flexShrink: 0 }} />
-            )}
-          </View>
-        )}
-      </View>
-      <Modal
-        title="里程碑"
-        open={!!form}
-        onOpenChange={(v) => {
-          if (!v) edit(null);
-        }}
-      >
-        <Modal.Content>
-          {form && (
-            <View style={{ gap: 8 }}>
-              <Field
-                value={form.title}
-                placeholder="名称"
-                onChangeText={(title) => edit({ ...form, title })}
-              />
-              <Field
-                multiline
-                value={form.description}
-                placeholder="描述"
-                onChangeText={(description) => edit({ ...form, description })}
-              />
-              <Field
-                value={form.due}
-                placeholder="YYYY-MM-DD"
-                onChangeText={(due) => edit({ ...form, due })}
-              />
-              <Button
-                label={form.state === "open" ? "开放" : "已关闭"}
-                onPress={() =>
-                  edit({
-                    ...form,
-                    state: form.state === "open" ? "closed" : "open",
-                  })
-                }
-              />
-              <Row>
-                <Button label="取消" onPress={() => edit(null)} />
-                <Button
-                  label="保存"
-                  disabled={
-                    busy ||
-                    !form.title.trim() ||
-                    (!!form.due && !/^\d{4}-\d{2}-\d{2}$/.test(form.due))
-                  }
-                  onPress={() =>
-                    void change({ op: "milestone", ...form }, () => edit(null))
-                  }
+                    ) : (
+                      <>
+                        <ForgeMarkdown>{item.body}</ForgeMarkdown>
+                        <Discussion
+                          navigationRef={timelineNav}
+                          onReplyFocus={replyViewport.focusReply}
+                          onReplyBlur={replyViewport.blurReply}
+                          target={target}
+                          item={item}
+                          who={who.data}
+                          draft={prefs.drafts[prefix] || ""}
+                          save={(s) =>
+                            save({
+                              ...prefs,
+                              drafts: { ...prefs.drafts, [prefix]: s },
+                            })
+                          }
+                          onOpen={openItem}
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+              </ScrollView>
+              {!wide && !replyViewport.isFocused && (
+                <ThreadNavigation
+                  navigationRef={readingNavigation}
+                  backLabel={backLabel}
+                  back={goBack}
+                  top={() => {
+                    jumpToken.current++;
+                    setJumping(false);
+                    detailScroll.current?.scrollTo({ y: 0, animated: true });
+                  }}
+                  bottom={() => void jumpToEnd()}
+                  loading={jumping}
                 />
-              </Row>
+              )}
+              {replyViewport.inset > 0 && (
+                <View style={{ height: replyViewport.inset, flexShrink: 0 }} />
+              )}
             </View>
           )}
-        </Modal.Content>
-      </Modal>
-    </View>
+        </View>
+        <Modal
+          title="里程碑"
+          open={!!form}
+          onOpenChange={(v) => {
+            if (!v) edit(null);
+          }}
+        >
+          <Modal.Content>
+            {form && (
+              <View style={{ gap: 8 }}>
+                <Field
+                  value={form.title}
+                  placeholder="名称"
+                  onChangeText={(title) => edit({ ...form, title })}
+                />
+                <Field
+                  multiline
+                  value={form.description}
+                  placeholder="描述"
+                  onChangeText={(description) => edit({ ...form, description })}
+                />
+                <Field
+                  value={form.due}
+                  placeholder="YYYY-MM-DD"
+                  onChangeText={(due) => edit({ ...form, due })}
+                />
+                <Button
+                  label={form.state === "open" ? "开放" : "已关闭"}
+                  onPress={() =>
+                    edit({
+                      ...form,
+                      state: form.state === "open" ? "closed" : "open",
+                    })
+                  }
+                />
+                <Row>
+                  <Button label="取消" onPress={() => edit(null)} />
+                  <Button
+                    label="保存"
+                    disabled={
+                      busy ||
+                      !form.title.trim() ||
+                      (!!form.due && !/^\d{4}-\d{2}-\d{2}$/.test(form.due))
+                    }
+                    onPress={() =>
+                      void change({ op: "milestone", ...form }, () =>
+                        edit(null),
+                      )
+                    }
+                  />
+                </Row>
+              </View>
+            )}
+          </Modal.Content>
+        </Modal>
+      </View>
+    </ForgeLinks.Provider>
   );
 }
 function Pages({

@@ -92,3 +92,5 @@ Projects 表示平台原生项目看板。展示列、移动卡片和同步回�
 [交互演示](./interaction.html) 使用内置示例数据。可依次试用评论引用、@、关闭条目、审查代码和按里程碑查看工作。原型以交互和信息层级为验收对象；实际插件的连接鉴权、网络行为及写入一致性按[架构设计](./architecture.md)评审。
 
 参考：[Forgejo 17 仓库权限](https://forgejo.org/docs/v17.0/user/collaboration/repo-permissions/) · [实例接口定义](https://forgejo.org/docs/v17.0/user/api/usage/) · [上游 Paseo 插件](https://github.com/alysnnix/paseo-github-integration/tree/aa435be4c0f542a0b0b9b7cc43a40e2e45f499bc)
+
+时间线中的本仓库 Issue、PR 和 PR 文件页支持在面板内跳转。「返回上一页」回到来源讨论和阅读位置。「打开原网页」、跨仓库链接及需要评论锚点或查询参数的链接保留浏览器行为。
