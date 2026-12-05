@@ -3,7 +3,7 @@ import { z } from "zod";
 
 const summary = z.object({
   id: z.string(),
-  kind: z.enum(["forgejo", "gitea"]),
+  kind: z.enum(["forgejo", "gitea", "github"]),
   url: z.string(),
 });
 export type ConnectionSummary = z.infer<typeof summary>;

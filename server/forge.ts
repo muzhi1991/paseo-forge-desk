@@ -69,7 +69,7 @@ function pushInfo(body: unknown) {
     return undefined;
   }
 }
-function mapCommit(row: Obj): Commit {
+export function mapCommit(row: Obj): Commit {
   return {
     sha: str(row.sha),
     subject: str(row.commit?.message).split(/\r?\n/)[0],
@@ -653,6 +653,7 @@ export class Forge {
     previous: string,
     head: string,
     commit?: string,
+    _filePage?: number,
   ) {
     if (commit) return filePatch(await this.commitDiff(commit), path, previous);
     await this.checkHead(n, head);

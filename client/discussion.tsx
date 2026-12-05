@@ -25,7 +25,13 @@ import * as api from "../shared/contracts";
 import { Button, Field, Row, Txt, useColors, cacheKey, readCache } from "./ui";
 import { Editor } from "./editor";
 import type { Attachment } from "./attachment";
-type Who = { login: string; write: boolean; archived: boolean; url: string };
+type Who = {
+  attachments?: boolean;
+  login: string;
+  write: boolean;
+  archived: boolean;
+  url: string;
+};
 const labels: Record<string, [string, string]> = {
   close: ["CircleCheck", "关闭了此条目"],
   reopen: ["RotateCcw", "重新打开了此条目"],
@@ -687,6 +693,7 @@ export function Discussion({
         <View style={{ padding: 10 }}>
           {own ? (
             <Editor
+              allowAttachments={who.attachments !== false}
               target={target}
               value={edit.body}
               set={(body) =>
@@ -933,6 +940,7 @@ export function Discussion({
       {mergeBox}
       {canWrite && !receipt && (
         <Editor
+          allowAttachments={who.attachments !== false}
           target={target}
           value={draft}
           set={save}

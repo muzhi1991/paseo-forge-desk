@@ -1,6 +1,6 @@
 # Paseo Forge Desk
 
-在 Paseo 右侧 Explorer 或工作区标签页处理 Forgejo 和 Gitea 的议题、PR 与里程碑。两处使用同一个原生面板，按面板宽度布局。窄栏点开任务后显示详情，700 px 起支持列表与详情并排，阅读 diff 时可收起列表。
+在 Paseo 右侧 Explorer 或工作区标签页处理 GitHub、Forgejo 和 Gitea 的议题、PR 与里程碑。两处使用同一个原生面板，按面板宽度布局。窄栏点开任务后显示详情，700 px 起支持列表与详情并排，阅读 diff 时可收起列表。
 
 ## 安装
 
@@ -16,6 +16,8 @@ paseo plugin ls forge-desk
 ## 连接仓库
 
 在 **设置 → 插件 → 已安装 → Forge Desk** 的「远端服务器」列表点编辑或「添加服务器」，填写实例根 URL 和访问令牌。点击 **验证连接** 查看登录账号，点击 **保存** 验证并写入 daemon。编辑已有连接可留空令牌以沿用原凭据，更换地址时需要重新输入令牌。
+
+GitHub.com 连接选择 **GitHub**，实例地址为 `https://github.com`。首次添加可留空令牌，Forge Desk 将使用 daemon 所在用户的 `gh auth login` 登录；也可输入独立 token。验证连接仅确认登录账号，具体仓库操作仍取决于账号权限、token 权限和分支规则。
 
 如需使用环境变量或配置 SSH 别名，也可在 daemon 主机创建仅自己可读的 `~/.config/forge-desk/connections.json`。服务地址、凭据和仓库清单都放在这台机器上。文件路径可通过 daemon 的 `FORGE_DESK_CONFIG` 环境变量指定。
 
@@ -34,10 +36,10 @@ paseo plugin ls forge-desk
 
 ## 使用与验证
 
-- 讨论支持 Markdown 撰写/预览、格式工具、@ 用户与 bot、# 引用、引用回复、原地编辑、删除、复制 Markdown 和链接。可分别评论、关闭、评论并关闭，或重新打开。附件挂在对应的远端评论上。浏览器/桌面 Web 视图支持选择、拖入、粘贴文件（每个 2 MiB）；原生客户端可附加 daemon 工作区内的可见普通文件（每个 10 MiB）。
+- 讨论支持 Markdown 撰写/预览、格式工具、@ 用户与 bot、# 引用、引用回复、原地编辑、删除、复制 Markdown 和链接。可分别评论、关闭、评论并关闭，或重新打开。GitHub 评论可以粘贴 Markdown 图片或附件链接。Forgejo/Gitea 支持将附件上传到对应的远端评论。浏览器/桌面 Web 视图支持选择、拖入、粘贴文件（每个 2 MiB）；原生客户端可附加 daemon 工作区内的可见普通文件（每个 10 MiB）。
 - PR 支持按文件查看统一 diff、在新旧行起草审查、评论/批准/要求修改，并校验 head。时间线可展开已发布的行评，引用到主讨论。二进制、不可定位或超限的差异可打开原网页。
-- 里程碑支持创建、编辑、关闭、重开、关联和筛选。当前实现对接 Forgejo/Gitea REST v1。GitHub、GitLab、项目看板及独立 Discussions 属后续范围。
-- 服务端已在 Forgejo 测试仓库及独立 Gitea 1.24.7 实例做过真实读写验证。原生 iPhone/iPad 的系统输入法、文件选择与浮动键盘仍需设备验收。Markdown 使用 Paseo 宿主渲染，公式展示取决于客户端。审查草稿保存在当前标签页的状态中。
+- 里程碑支持创建、编辑、关闭、重开、关联和筛选。当前实现对接 Forgejo/Gitea REST v1 和 GitHub.com REST API。GitHub Enterprise Server、GitLab、项目看板及独立 Discussions 属后续范围。
+- 服务端已在 GitHub.com 私有测试仓库、Forgejo 测试仓库及独立 Gitea 1.24.7 实例做过真实读写验证。原生 iPhone/iPad 的系统输入法、文件选择与浮动键盘仍需设备验收。Markdown 使用 Paseo 宿主渲染，公式展示取决于客户端。审查草稿保存在当前标签页的状态中。
 - [功能设计](docs/features.md)、[架构设计](docs/architecture.md)、[交互原型](docs/interaction.html) 描述完整目标体验。
 
 开发验证使用 Node.js 22.13+，运行 `npm ci`、`npm run typecheck`、`npm test`。本地开发可使用 `paseo plugin install "$PWD"` 安装，再用 `paseo plugin reload forge-desk` 加载修改。

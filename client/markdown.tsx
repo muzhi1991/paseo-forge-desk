@@ -22,7 +22,7 @@ export const ForgeMarkdown = React.memo(function ForgeMarkdown({
   const tokens = useMemo(() => {
     if (
       !repo ||
-      !/#(?:\d|issuecomment-)|commit\/|issues\/|pulls\/|\]\s*[(:\[]/i.test(
+      !/#(?:\d|issuecomment-)|commit\/|issues\/|pulls?\/|\]\s*[(:\[]/i.test(
         children,
       )
     )

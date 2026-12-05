@@ -87,7 +87,14 @@ export default function contribute(server: PluginServerContext) {
     (await repository(i, ctx)).files(i.n, i.page, i.commit),
   );
   server.handle(api.diff, async (i, ctx) =>
-    (await repository(i, ctx)).diff(i.n, i.path, i.previous, i.head, i.commit),
+    (await repository(i, ctx)).diff(
+      i.n,
+      i.path,
+      i.previous,
+      i.head,
+      i.commit,
+      i.filePage,
+    ),
   );
   server.handle(api.contextLines, async (i, ctx) =>
     (await repository(i, ctx)).contextLines(

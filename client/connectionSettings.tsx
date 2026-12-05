@@ -275,7 +275,8 @@ function ServerRow({
             numberOfLines={1}
             style={{ fontSize: 12, color: c.foregroundMuted }}
           >
-            {r.kind === "forgejo" ? "Forgejo" : "Gitea"} · {r.url}
+            {{ forgejo: "Forgejo", gitea: "Gitea", github: "GitHub" }[r.kind]} ·{" "}
+            {r.url}
           </Text>
         )}
         {!!message && (
@@ -293,7 +294,7 @@ function ServerRow({
       {wide && (
         <>
           <Text style={{ width: 64, color: c.foregroundMuted }}>
-            {r.kind === "forgejo" ? "Forgejo" : "Gitea"}
+            {{ forgejo: "Forgejo", gitea: "Gitea", github: "GitHub" }[r.kind]}
           </Text>
           <Text
             selectable
@@ -415,7 +416,10 @@ function ConnectionForm({
     }
   }
   const disabled =
-    busy || !id.trim() || !url.trim() || (!current && !token.trim());
+    busy ||
+    !id.trim() ||
+    !url.trim() ||
+    (!current && kind !== "github" && !token.trim());
   return (
     <View style={{ gap: 10 }}>
       <PageTitle
@@ -448,14 +452,18 @@ function ConnectionForm({
           options={[
             { label: "Forgejo", value: "forgejo" },
             { label: "Gitea", value: "gitea" },
+            { label: "GitHub", value: "github" },
           ]}
           onValueChange={(v) => {
             edited();
             setKind(v);
+            if (v === "github") setUrl("https://github.com");
+            else if (kind === "github") setUrl("");
           }}
           disabled={busy}
         />
         <SettingsInput
+          key={kind}
           label="实例 URL"
           initialValue={url}
           placeholder="https://git.example.com"
@@ -463,12 +471,18 @@ function ConnectionForm({
             edited();
             setUrl(v);
           }}
-          disabled={busy}
+          disabled={busy || kind === "github"}
         />
         <SettingsInput
           label="访问令牌"
           secureTextEntry
-          placeholder={current ? "保留现有凭据" : "输入 token"}
+          placeholder={
+            current
+              ? "保留现有凭据"
+              : kind === "github"
+                ? "留空使用 daemon 的 gh 登录"
+                : "输入 token"
+          }
           onChangeText={(v) => {
             edited();
             setToken(v);

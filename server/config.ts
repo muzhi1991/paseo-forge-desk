@@ -3,7 +3,7 @@ import type {
   ConnectionDraft,
   ConnectionSummary,
 } from "../shared/connectionSettings.ts";
-import { Forge } from "./forge.ts";
+import { connect } from "./providers.ts";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,7 +21,7 @@ const repository = z.string().refine((v) => {
 });
 const entry = z.object({
   id: segment,
-  kind: z.enum(["forgejo", "gitea"]),
+  kind: z.enum(["forgejo", "gitea", "github"]),
   url: z
     .string()
     .url()
@@ -93,9 +93,15 @@ async function checkAndSave(draft: ConnectionDraft) {
   if (!draft.create && !current) throw Error("连接已移除，请重新打开设置。");
   const url = draft.url.trim().replace(/\/+$/, "");
   const token = draft.token.trim();
-  if (!token && (!current || url !== current.url.replace(/\/+$/, ""))) {
+  if (
+    draft.kind !== "github" &&
+    !token &&
+    (!current || url !== current.url.replace(/\/+$/, ""))
+  ) {
     throw Error("新增连接或更改地址时，请输入该实例的 token。");
   }
+  if (current && current.kind !== draft.kind && !token)
+    throw Error("变更已有连接的服务类型时请重新输入 token。");
   const parsed = entry.safeParse({
     ...current,
     id: draft.id,
@@ -106,7 +112,7 @@ async function checkAndSave(draft: ConnectionDraft) {
   if (!parsed.success)
     throw Error("请检查连接名称和实例根地址。远程实例需要使用 HTTPS。");
   const connection = parsed.data;
-  const login = await new Forge(connection, "").verifyLogin();
+  const login = await connect(connection, "").verifyLogin();
   if (draft.save) {
     if (current)
       config.connections[config.connections.indexOf(current)] = connection;
@@ -227,7 +233,7 @@ function moduleRemote(url: string, parent?: string) {
 export async function searchRepositories(id: string, q: string, page: number) {
   const c = (await settings()).connections.find((x) => x.id === id);
   if (!c) throw Error("找不到服务器连接。");
-  return new Forge(c, "").searchRepositories(q, page);
+  return connect(c, "").searchRepositories(q, page);
 }
 
 export async function discover(workspaceId: string, cwd?: string) {

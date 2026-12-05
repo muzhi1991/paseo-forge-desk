@@ -31,6 +31,7 @@ const tools = [
   ["公式", "$", "$"],
 ];
 export function Editor({
+  allowAttachments = true,
   target,
   value,
   set,
@@ -46,6 +47,7 @@ export function Editor({
   onFocus,
   onBlur,
 }: {
+  allowAttachments?: boolean;
   target: api.Target;
   value: string;
   set: (s: string) => void;
@@ -113,9 +115,9 @@ export function Editor({
   }
   const add = (f: Attachment) => setFiles((v) => [...v, f]);
   useEffect(() => {
-    if (Platform.OS === "web" && !preview)
+    if (allowAttachments && Platform.OS === "web" && !preview)
       return bindFiles(input.current, add, (s) => toast.error(s));
-  }, [preview, setFiles]);
+  }, [allowAttachments, preview, setFiles]);
   const handled = useRef<typeof focusRequest>(undefined);
   useLayoutEffect(() => {
     if (
@@ -369,36 +371,38 @@ export function Editor({
           gap: 6,
         }}
       >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            marginRight: "auto",
-          }}
-        >
-          <Action
-            label="添加附件"
-            icon="Paperclip"
-            iconOnly
-            disabled={busy}
-            onPress={() => {
-              if (
-                Platform.OS !== "web" ||
-                !pickFiles(input.current, add, (s) => toast.error(s))
-              )
-                pathShow(!pathOpen);
+        {allowAttachments && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              marginRight: "auto",
             }}
-          />
-          {Platform.OS === "web" && (
+          >
             <Action
-              label="工作区文件"
-              icon="FolderOpen"
+              label="添加附件"
+              icon="Paperclip"
               iconOnly
               disabled={busy}
-              onPress={() => pathShow(!pathOpen)}
+              onPress={() => {
+                if (
+                  Platform.OS !== "web" ||
+                  !pickFiles(input.current, add, (s) => toast.error(s))
+                )
+                  pathShow(!pathOpen);
+              }}
             />
-          )}
-        </View>
+            {Platform.OS === "web" && (
+              <Action
+                label="工作区文件"
+                icon="FolderOpen"
+                iconOnly
+                disabled={busy}
+                onPress={() => pathShow(!pathOpen)}
+              />
+            )}
+          </View>
+        )}
         {onCancel && <Action label="取消" disabled={busy} onPress={onCancel} />}
         {onState && (
           <Action

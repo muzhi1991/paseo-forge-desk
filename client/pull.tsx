@@ -166,6 +166,7 @@ const styles: Record<api.MergeStyle, string> = {
 const states: Record<string, string> = {
   success: "成功",
   pending: "等待中",
+  partial: "按页显示",
   failure: "失败",
   error: "出错",
   warning: "警告",

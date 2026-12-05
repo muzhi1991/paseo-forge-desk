@@ -31,6 +31,7 @@ export type ReviewDraft = {
   verdict: "COMMENT" | "APPROVED" | "REQUEST_CHANGES";
 };
 type FileInfo = {
+  page?: number;
   path: string;
   previous: string;
   added: number;
@@ -390,6 +391,7 @@ function FileDiff({
         n: item.n,
         path: file.path,
         previous: file.previous,
+        filePage: file.page,
         head: commit ?? item.head,
         commit,
       }),

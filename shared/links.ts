@@ -17,10 +17,10 @@ export function itemLink(
       return null;
     const prefix = repo.pathname.replace(/\/+$/, "") + "/";
     if (!url.pathname.startsWith(prefix)) return null;
-    const m = /^(issues|pulls)\/([1-9]\d*)(\/(?:files|commits))?\/?$/.exec(
+    const m = /^(issues|pulls?)\/([1-9]\d*)(\/(?:files|commits))?\/?$/.exec(
       url.pathname.slice(prefix.length),
     );
-    if (!m || (m[3] && m[1] !== "pulls")) return null;
+    if (!m || (m[3] && m[1] === "issues")) return null;
     const n = Number(m[2]);
     if (!Number.isSafeInteger(n)) return null;
     const comment = /^#issuecomment-([1-9]\d*)$/.exec(url.hash);
@@ -32,7 +32,7 @@ export function itemLink(
     return {
       ...(comment ? { commentId: Number(comment[1]) } : {}),
       n,
-      kind: m[1] === "pulls" ? ("pull" as const) : ("issue" as const),
+      kind: m[1] !== "issues" ? ("pull" as const) : ("issue" as const),
       view:
         m[3] === "/commits"
           ? ("commits" as const)
@@ -62,10 +62,10 @@ export function commitLink(
       url.hash
     )
       return null;
-    const prefix = repo.pathname.replace(/\/+$/, "") + "/commit/";
+    const prefix = repo.pathname.replace(/\/+$/, "") + "/";
     if (!url.pathname.startsWith(prefix)) return null;
     return (
-      /^([a-f0-9]{40}|[a-f0-9]{64})\/?$/i
+      /^(?:commit|pull\/[1-9]\d*\/commits)\/([a-f0-9]{40}|[a-f0-9]{64})\/?$/i
         .exec(url.pathname.slice(prefix.length))?.[1]
         .toLowerCase() ?? null
     );

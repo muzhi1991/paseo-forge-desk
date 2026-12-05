@@ -1,0 +1,720 @@
+import { promisify } from "node:util";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+
+import { mapCommit, mapItem } from "./forge.ts";
+import type { Connection } from "./config.ts";
+import type { Repository } from "./providers.ts";
+import type { Command, Event, Item, MergeStyle } from "../shared/contracts.ts";
+import { timelinePageSize } from "../shared/timeline.ts";
+type Row = Record<string, any>;
+type Kind = Item["kind"];
+type State = "open" | "closed";
+
+const run = promisify(execFile);
+const enc = encodeURIComponent;
+const paging = (page: number, limit = 30) =>
+  new URLSearchParams({
+    page: String(page),
+    per_page: String(limit),
+  }).toString();
+function item(row: Row): Item {
+  const kind = row.head || row.pull_request ? "pull" : "issue";
+  return {
+    ...mapItem(
+      {
+        ...row,
+        merged: !!(row.merged_at || row.pull_request?.merged_at),
+        is_locked: row.locked,
+      },
+      kind,
+    ),
+    milestone: Number(row.milestone?.number) || 0,
+  };
+}
+function event(o: Row, n: number, index: number, page: number): Event {
+  const types: Record<string, string> = {
+    commented: "comment",
+    closed: "close",
+    reopened: "reopen",
+    reviewed: "review",
+    merged: "merge_pull",
+    renamed: "change_title",
+    labeled: "label",
+    unlabeled: "unlabel",
+    assigned: "assignees",
+    "cross-referenced": "issue_ref",
+    referenced: "commit_ref",
+    committed: "commit_ref",
+    milestoned: "milestone",
+    review_requested: "review_request",
+  };
+  const source = o.source?.issue,
+    sha = o.sha || o.commit_id || "";
+  return {
+    id: String(
+      o.node_id || o.event + ":" + (o.id || sha || [n, page, index].join("-")),
+    ),
+    type: types[o.event] || o.event || "activity",
+    author: o.actor?.login || o.user?.login || o.author?.name || "",
+    at: o.created_at || o.submitted_at || o.committer?.date || "",
+    updated: o.updated_at || "",
+    body: o.body || "",
+    url: o.html_url || "",
+    target:
+      source?.title ||
+      o.label?.name ||
+      o.rename?.to ||
+      o.milestone?.title ||
+      o.assignee?.login ||
+      o.message?.split("\n")[0] ||
+      sha.slice(0, 8),
+    targetUrl:
+      source?.html_url ||
+      (sha &&
+        (o.html_url ||
+          String(o.commit_url || "")
+            .replace("https://api.github.com/repos/", "https://github.com/")
+            .replace("/commits/", "/commit/"))) ||
+      "",
+    commentId: o.event === "commented" ? o.id : 0,
+    reviewId: o.event === "reviewed" ? o.id : 0,
+    oldTitle: o.rename?.from,
+    attachments: [],
+  };
+}
+
+export class GitHub implements Repository {
+  private readonly connection: Connection;
+  private readonly root: string;
+  private readonly repo: string;
+  constructor(connection: Connection, repo: string) {
+    if (connection.url.replace(/\/+$/, "") !== "https://github.com")
+      throw Error("GitHub 连接地址应为 https://github.com。");
+    this.connection = connection;
+    this.repo = repo;
+    this.root = "/repos/" + repo.split("/").map(enc).join("/");
+  }
+  private async api(
+    path: string,
+    method = "GET",
+    data?: unknown,
+    media = "application/vnd.github+json",
+  ): Promise<any> {
+    const token = this.connection.tokenEnv
+      ? process.env[this.connection.tokenEnv]
+      : this.connection.token;
+    if (!this.connection.tokenEnv && !token) {
+      // Let gh use its own credential store and HTTP proxy configuration.
+      const args = [
+        "api",
+        "--hostname",
+        "github.com",
+        "--method",
+        method,
+        "-H",
+        "Accept: " + media,
+        "-H",
+        "X-GitHub-Api-Version: 2022-11-28",
+        path,
+      ];
+      if (data !== undefined) args.push("--input", "-");
+      const output = await new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          "gh",
+          args,
+          { timeout: 25000, maxBuffer: 12_000_000, encoding: "utf8" },
+          (err, stdout, stderr) => {
+            if (!err) {
+              resolve(stdout);
+              return;
+            }
+            const status = stderr.match(/HTTP (\d{3})/);
+            reject(
+              Error(
+                status
+                  ? "GitHub HTTP " +
+                      status[1] +
+                      " · " +
+                      stderr.split("\n")[0].replace(/^gh: /, "").slice(0, 230)
+                  : method === "GET" || err.code === "ENOENT"
+                    ? "GitHub CLI 请求失败，请检查 daemon 的 gh 登录、网络和响应大小。"
+                    : "GitHub 写入结果未知，请刷新核对。",
+              ),
+            );
+          },
+        );
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(data === undefined ? undefined : JSON.stringify(data));
+      });
+      return media.includes("raw")
+        ? output
+        : output
+          ? JSON.parse(output)
+          : null;
+    }
+    if (!token) throw Error("GitHub token 环境变量未设置。");
+    const res = await fetch("https://api.github.com" + path, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(25000),
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: media,
+        "User-Agent": "paseo-forge-desk",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(data ? { "Content-Type": "application/json" } : {}),
+      },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw Error(
+        "GitHub HTTP " +
+          res.status +
+          " · " +
+          String(e.message || res.statusText).slice(0, 300),
+      );
+    }
+    if (res.status === 204) return null;
+    if (media.includes("raw")) {
+      const reader = res.body!.getReader();
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 12_000_000) {
+          await reader.cancel();
+          throw Error("文件过大，请打开原网页。");
+        }
+        parts.push(value);
+      }
+      return Buffer.concat(parts).toString("utf8");
+    }
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  }
+  private req(path: string, method = "GET", data?: unknown) {
+    return this.api(this.root + path, method, data);
+  }
+  async verifyLogin(): Promise<string> {
+    return (await this.api("/user")).login;
+  }
+  async searchRepositories(q: string, page: number): Promise<string[]> {
+    const rows = q
+      ? (
+          await this.api(
+            "/search/repositories?q=" +
+              enc(q + " in:name") +
+              "&" +
+              paging(page, 20),
+          )
+        ).items
+      : await this.api("/user/repos?sort=updated&" + paging(page, 20));
+    return rows.map((r: Row) => r.full_name);
+  }
+  async identity() {
+    const [login, r] = await Promise.all([this.verifyLogin(), this.req("")]);
+    const methods: MergeStyle[] = [];
+    if (r.allow_merge_commit) methods.push("merge");
+    if (r.allow_squash_merge) methods.push("squash");
+    if (r.allow_rebase_merge) methods.push("rebase");
+    return {
+      login,
+      write: !!r.permissions?.push,
+      archived: !!r.archived,
+      url: String(r.html_url),
+      methods,
+      attachments: false,
+    };
+  }
+  async list(
+    kind: Kind,
+    state: State,
+    page: number,
+    q: string,
+    milestone: number,
+  ) {
+    const num = q.trim().match(/^#?(\d+)$/);
+    if (num) {
+      if (page !== 1) return [];
+      try {
+        const r = await this.item(+num[1], "issue");
+        return r.kind === kind &&
+          (r.state === "merged" ? "closed" : r.state) === state &&
+          (!milestone || r.milestone === milestone)
+          ? [r]
+          : [];
+      } catch (e) {
+        if (String(e).includes("HTTP 404")) return [];
+        throw e;
+      }
+    }
+    if (kind === "pull" && !q && !milestone)
+      return (await this.req("/pulls?state=" + state + "&" + paging(page))).map(
+        item,
+      ) as Item[];
+    let search =
+      "repo:" +
+      this.repo +
+      " is:" +
+      (kind === "pull" ? "pr" : "issue") +
+      " is:" +
+      state;
+    if (milestone) {
+      const ms = await this.req("/milestones/" + milestone);
+      search += " milestone:" + JSON.stringify(ms.title);
+    }
+    if (q.trim()) search += " in:title " + JSON.stringify(q.trim());
+    const result = await this.api(
+      "/search/issues?q=" +
+        enc(search) +
+        "&sort=created&order=desc&" +
+        paging(page),
+    );
+    return result.items.map(item) as Item[];
+  }
+  async item(n: number, kind: Kind): Promise<Item> {
+    const row = await this.req((kind === "pull" ? "/pulls/" : "/issues/") + n);
+    return kind === "issue" && row.pull_request
+      ? this.item(n, "pull")
+      : item(row);
+  }
+  async comment(n: number, cid: number) {
+    const row = await this.req("/issues/comments/" + cid);
+    if (
+      row.issue_url.toLowerCase() !==
+      ("https://api.github.com" + this.root + "/issues/" + n).toLowerCase()
+    )
+      throw Error("评论不属于当前条目。");
+    return event({ ...row, event: "commented" }, n, 0, 1);
+  }
+  async timeline(n: number, page: number): Promise<Event[]> {
+    return (
+      await this.req(
+        "/issues/" + n + "/timeline?" + paging(page, timelinePageSize),
+      )
+    ).map((r: Row, i: number) => event(r, n, i, page));
+  }
+  async timelineAnchor(n: number, cid: number) {
+    await this.comment(n, cid);
+    // Comment IDs increase in creation order. Commits and other timeline
+    // events can carry unrelated dates, so only use comments to narrow the range.
+    let low = 1,
+      high: number | undefined,
+      page = 1;
+    while (high === undefined || low <= high) {
+      const rows = await this.timeline(n, page);
+      if (rows.some((r) => r.commentId === cid)) return { page, rows };
+      const comments = rows.filter((r) => r.commentId > 0);
+      if (!rows.length || (comments.length && comments[0].commentId > cid))
+        high = page - 1;
+      else if (comments.length && comments.at(-1)!.commentId < cid) {
+        if (rows.length < timelinePageSize) break;
+        low = page + 1;
+      } else {
+        // A page of only activity supplies no ordering bound. Search the
+        // remaining interval in order without skipping any potential match.
+        for (let scan = low; high === undefined || scan <= high; scan++) {
+          const entries = scan === page ? rows : await this.timeline(n, scan);
+          if (entries.some((r) => r.commentId === cid))
+            return { page: scan, rows: entries };
+          if (entries.length < timelinePageSize) break;
+        }
+        break;
+      }
+      page = high === undefined ? page * 2 : Math.floor((low + high) / 2);
+    }
+    throw Error("时间线中找不到该评论。");
+  }
+  async reviewNotes(n: number, id: number, page: number) {
+    const comments: Row[] = await this.req(
+      "/pulls/" + n + "/reviews/" + id + "/comments?" + paging(page, 50),
+    );
+    const notes = [];
+    for (let i = 0; i < comments.length; i += 5) {
+      const batch = await Promise.all(
+        comments
+          .slice(i, i + 5)
+          .map((r) =>
+            r.line || r.original_line ? r : this.req("/pulls/comments/" + r.id),
+          ),
+      );
+      notes.push(
+        ...batch.map((r) => ({
+          id: r.id,
+          path: r.path,
+          line: r.line || r.original_line || 0,
+          body: r.body || "",
+          author: r.user.login,
+          url: r.html_url,
+        })),
+      );
+    }
+    return notes;
+  }
+  async assets() {
+    return [];
+  }
+  async milestones(page: number) {
+    return (await this.req("/milestones?state=all&" + paging(page, 50))).map(
+      (r: Row) => ({
+        id: r.number,
+        title: r.title,
+        description: r.description || "",
+        state: r.state,
+        due: r.due_on?.slice(0, 10) || "",
+        open: r.open_issues,
+        closed: r.closed_issues,
+      }),
+    );
+  }
+  async commits(n: number, page: number) {
+    return (await this.req("/pulls/" + n + "/commits?" + paging(page))).map(
+      mapCommit,
+    );
+  }
+  async pushed(ids: string[]) {
+    return Promise.all(
+      ids.map(async (sha) => mapCommit(await this.req("/commits/" + sha))),
+    );
+  }
+  async checks(head: string, page: number) {
+    const [s, r] = await Promise.all([
+      this.req("/commits/" + head + "/status?" + paging(page)),
+      this.req("/commits/" + head + "/check-runs?" + paging(page)),
+    ]);
+    const rows = [
+      ...s.statuses.map((v: Row) => ({
+        name: v.context,
+        state: v.state,
+        url: v.target_url || "",
+        detail: v.description || "",
+      })),
+      ...r.check_runs.map((v: Row) => ({
+        name: v.name,
+        state:
+          v.status !== "completed"
+            ? "pending"
+            : ["success", "skipped", "neutral"].includes(v.conclusion)
+              ? "success"
+              : "failure",
+        url: v.html_url || "",
+        detail: v.conclusion || v.status,
+      })),
+    ];
+    return {
+      state:
+        s.state === "failure" ||
+        rows.some((x) => ["failure", "error"].includes(x.state))
+          ? "failure"
+          : (s.total_count > 0 && s.state === "pending") ||
+              rows.some((x) => x.state === "pending")
+            ? "pending"
+            : r.total_count > r.check_runs.length
+              ? "partial"
+              : rows.length
+                ? "success"
+                : "",
+      rows,
+    };
+  }
+  private async fileRows(
+    n: number,
+    page: number,
+    commit?: string,
+  ): Promise<Row[]> {
+    return commit
+      ? (await this.req("/commits/" + commit + "?" + paging(page))).files || []
+      : await this.req("/pulls/" + n + "/files?" + paging(page));
+  }
+  async files(n: number, page: number, commit?: string) {
+    return (await this.fileRows(n, page, commit)).map((f) => ({
+      path: f.filename,
+      previous: f.previous_filename || "",
+      added: f.additions,
+      deleted: f.deletions,
+      page,
+    }));
+  }
+  async diff(
+    n: number,
+    path: string,
+    previous: string,
+    head: string,
+    commit?: string,
+    filePage?: number,
+  ) {
+    if (!commit && (await this.item(n, "pull")).head !== head)
+      throw Error("PR 已更新，请刷新。");
+    for (let page = filePage ?? 1; ; page++) {
+      const rows = await this.fileRows(n, page, commit);
+      const file = rows.find((r) => r.filename === path);
+      if (file) {
+        if (typeof file.patch !== "string")
+          return {
+            patch: "二进制文件或差异超过 GitHub 返回上限。",
+            truncated: true,
+          };
+        const lines = file.patch.split("\n");
+        return {
+          patch: lines.slice(0, 1500).join("\n").slice(0, 180000),
+          truncated: lines.length > 1500 || file.patch.length > 180000,
+        };
+      }
+      if (filePage || rows.length < 30) throw Error("找不到文件，请刷新。");
+    }
+  }
+  async contextLines(
+    n: number,
+    path: string,
+    head: string,
+    start: number,
+    count: number,
+    commit?: string,
+  ) {
+    if (path.split("/").some((p) => !p || p === "." || p === ".."))
+      throw Error("无效文件路径。");
+    const raw = await this.api(
+      this.root +
+        "/contents/" +
+        path.split("/").map(enc).join("/") +
+        "?ref=" +
+        enc(commit || head),
+      "GET",
+      undefined,
+      "application/vnd.github.raw+json",
+    );
+    const lines = raw.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return {
+      lines: lines.slice(start - 1, start - 1 + count),
+      more: start - 1 + count < lines.length,
+    };
+  }
+  async suggest(type: "@" | "#", q: string) {
+    if (type === "@") {
+      const rows = q
+        ? (
+            await this.api(
+              "/search/users?q=" + enc(q + " in:login") + "&per_page=10",
+            )
+          ).items
+        : await this.req("/contributors?per_page=10");
+      return rows.map((r: Row) => ({ label: r.login, insert: "@" + r.login }));
+    }
+    if (/^\d+$/.test(q)) {
+      try {
+        const r = await this.item(+q, "issue");
+        return [{ insert: "#" + r.n, label: r.title }];
+      } catch (e) {
+        if (!String(e).includes("HTTP 404")) throw e;
+      }
+    }
+    const rows = q
+      ? (
+          await this.api(
+            "/search/issues?q=" +
+              enc("repo:" + this.repo + " in:title " + JSON.stringify(q)) +
+              "&per_page=10",
+          )
+        ).items
+      : await this.req("/issues?state=all&per_page=10");
+    return rows.map((r: Row) => ({ insert: "#" + r.number, label: r.title }));
+  }
+  private async cleanupTarget(n: number, head: string) {
+    const pr = await this.req("/pulls/" + n);
+    const branch = String(pr.head.ref),
+      repo = pr.head.repo;
+    let reason = "";
+    if (pr.head.sha !== head || pr.state !== "open")
+      reason = "PR 已更新，请刷新。";
+    else if (!repo || repo.full_name.toLowerCase() !== this.repo.toLowerCase())
+      reason = "仅支持清理同一仓库的源分支。";
+    else if (branch === repo.default_branch || branch === pr.base.ref)
+      reason = "默认分支和目标分支不能删除。";
+    else {
+      const info = await this.req("/branches/" + enc(branch));
+      if (
+        info.protected ||
+        info.commit?.sha !== head ||
+        repo.permissions?.push === false
+      )
+        reason = "源分支已更新、受保护或缺少权限。";
+    }
+    return { reason, branch };
+  }
+  async branchCleanup(n: number, head: string) {
+    return { reason: (await this.cleanupTarget(n, head)).reason };
+  }
+  private async deleteMergedBranch(branch: string, head: string) {
+    // A plain REST DELETE cannot guard against a push between merge and cleanup.
+    const dir = await mkdtemp(join(tmpdir(), "forge-desk-ref-"));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const token = this.connection.tokenEnv
+      ? process.env[this.connection.tokenEnv]
+      : this.connection.token;
+    if (token) {
+      env.GIT_CONFIG_COUNT = "1";
+      env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraHeader";
+      env.GIT_CONFIG_VALUE_0 =
+        "Authorization: Basic " +
+        Buffer.from("x-access-token:" + token).toString("base64");
+    }
+    try {
+      const git = (args: string[]) =>
+        run("git", args, { cwd: dir, env, timeout: 25000 });
+      await git(["init", "--bare", "--template="]);
+      await git([
+        "-c",
+        "credential.helper=",
+        ...(token ? [] : ["-c", "credential.helper=!gh auth git-credential"]),
+        "push",
+        "--no-verify",
+        "--force-with-lease=refs/heads/" + branch + ":" + head,
+        "https://github.com/" + this.repo + ".git",
+        ":refs/heads/" + branch,
+      ]);
+    } catch {
+      try {
+        await this.req(
+          "/git/ref/heads/" + branch.split("/").map(enc).join("/"),
+        );
+      } catch (e) {
+        if (String(e).includes("HTTP 404")) return;
+      }
+      throw Error(
+        "PR 已合并，源分支清理未完成。请检查分支是否已有新提交以及 daemon 的 Git 和 gh 凭据。",
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  async change(
+    n: number,
+    kind: Kind,
+    cmd: Command,
+  ): Promise<{ id?: number; url?: string }> {
+    const issue = "/issues/" + n,
+      pr = "/pulls/" + n;
+    if ("cid" in cmd) {
+      const comment = await this.comment(n, cmd.cid);
+      if ("updated" in cmd && cmd.updated && cmd.updated !== comment.updated)
+        throw Error("评论已更新，请刷新。");
+    }
+    switch (cmd.op) {
+      case "create":
+        return {
+          id: (
+            await this.req("/issues", "POST", {
+              title: cmd.title,
+              body: cmd.body,
+            })
+          ).number,
+        };
+      case "comment":
+        return {
+          id: (await this.req(issue + "/comments", "POST", { body: cmd.body }))
+            .id,
+        };
+      case "edit":
+        await this.req("/issues/comments/" + cmd.cid, "PATCH", {
+          body: cmd.body,
+        });
+        break;
+      case "delete":
+        await this.req("/issues/comments/" + cmd.cid, "DELETE");
+        break;
+      case "state":
+        await this.req(kind === "pull" ? pr : issue, "PATCH", {
+          state: cmd.state,
+        });
+        break;
+      case "assign":
+        await this.req(issue, "PATCH", { milestone: cmd.milestone || null });
+        break;
+      case "milestone":
+        return {
+          id: (
+            await this.req(
+              "/milestones" + (cmd.id ? "/" + cmd.id : ""),
+              cmd.id ? "PATCH" : "POST",
+              {
+                title: cmd.title,
+                description: cmd.description,
+                ...(cmd.due
+                  ? { due_on: cmd.due + "T00:00:00Z" }
+                  : cmd.id
+                    ? { due_on: null }
+                    : {}),
+                state: cmd.state,
+              },
+            )
+          ).number,
+        };
+      case "review":
+        if ((await this.item(n, "pull")).head !== cmd.head)
+          throw Error("PR 已更新，请刷新后提交审查。");
+        await this.req(pr + "/reviews", "POST", {
+          commit_id: cmd.head,
+          event: cmd.verdict === "APPROVED" ? "APPROVE" : cmd.verdict,
+          body: cmd.summary,
+          comments: cmd.notes.map((r) => ({
+            path: r.path,
+            line: r.line || r.old,
+            side: r.line ? "RIGHT" : "LEFT",
+            body: r.body,
+          })),
+        });
+        break;
+      case "merge": {
+        const cleanup = cmd.deleteSource
+          ? await this.cleanupTarget(n, cmd.head)
+          : undefined;
+        if (cleanup?.reason) throw Error(cleanup.reason);
+        if (!["squash", "merge", "rebase"].includes(cmd.method))
+          throw Error("GitHub 不支持该合并方法。");
+        const result = await this.req(pr + "/merge", "PUT", {
+          sha: cmd.head,
+          merge_method: cmd.method,
+        });
+        if (!result.merged) throw Error("GitHub 未合并此 PR，请刷新状态。");
+        if (cleanup) await this.deleteMergedBranch(cleanup.branch, cmd.head);
+        break;
+      }
+      case "react": {
+        const endpoint = "/issues/comments/" + cmd.cid + "/reactions";
+        if (!cmd.remove)
+          await this.req(endpoint, "POST", { content: cmd.emoji });
+        else {
+          const login = await this.verifyLogin();
+          for (let page = 1; ; page++) {
+            const rows = await this.req(
+              endpoint + "?content=" + enc(cmd.emoji) + "&" + paging(page, 100),
+            );
+            const own = rows.find((r: Row) => r.user.login === login);
+            if (own) {
+              await this.req(endpoint + "/" + own.id, "DELETE");
+              break;
+            }
+            if (rows.length < 100) break;
+          }
+        }
+        break;
+      }
+      case "attach":
+      case "link-assets":
+        throw Error("请通过 Markdown 链接引用 GitHub 附件。");
+    }
+    return {};
+  }
+}

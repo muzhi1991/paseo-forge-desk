@@ -96,6 +96,7 @@ export const identity = defineRpc({
     login: text,
     write: z.boolean(),
     archived: z.boolean(),
+    attachments: z.boolean().optional(),
     methods: mergeStyle.array().optional(),
     url: text,
   }),
@@ -181,6 +182,7 @@ export const files = defineRpc({
     z.object({
       path: text,
       previous: text,
+      page: page.optional(),
       added: z.number(),
       deleted: z.number(),
     }),
@@ -193,6 +195,7 @@ export const diff = defineRpc({
     commit: sha.optional(),
     path: text,
     previous: text,
+    filePage: page.optional(),
     head: text,
   }),
   output: z.object({ patch: text, truncated: z.boolean() }),
