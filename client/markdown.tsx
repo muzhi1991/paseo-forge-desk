@@ -1,28 +1,72 @@
 import React, { createContext, useContext, useMemo } from "react";
-import { Text, View, ScrollView } from "react-native";
+import { Text, View, ScrollView, Image, Pressable } from "react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import type { Token, Tokens } from "marked";
 import { Lexer } from "./vendor/marked";
 import { commitLink, itemLink } from "../shared/links";
-import { useColors } from "./ui";
+import { cacheKey, useColors } from "./ui";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useQuery } from "@tanstack/react-query";
+import { commentImage, type Target } from "../shared/contracts";
 
 export const ForgeLinks = createContext({
+  target: undefined as Target | undefined,
   repo: "",
   page: "",
   follow: (_url: string) => {},
 });
+function UploadedImage({
+  target,
+  name,
+  href,
+}: {
+  target: Target;
+  name: string;
+  href: string;
+}) {
+  const read = useRpc(commentImage),
+    { follow } = useContext(ForgeLinks),
+    c = useColors();
+  const q = useQuery({
+    queryKey: [...cacheKey(target), "uploaded-image", name],
+    queryFn: () => read({ ...target, name }),
+    staleTime: 60_000,
+    gcTime: 90_000,
+  });
+  const [failed, setFailed] = React.useState("");
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel="打开评论图片"
+      onPress={() => follow(href)}
+    >
+      {q.data && failed !== q.data.url ? (
+        <Image
+          source={{ uri: q.data.url }}
+          resizeMode="contain"
+          style={{ width: "100%", height: 180 }}
+          onError={() => setFailed(q.data!.url)}
+        />
+      ) : (
+        <Text style={{ color: c.accent }}>
+          {q.isLoading ? "图片载入中…" : "打开图片"}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
 const shortRef = /(^|[^\p{L}\p{N}_/#\\])#(issuecomment-[1-9]\d*|[1-9]\d*)\b/gu;
 export const ForgeMarkdown = React.memo(function ForgeMarkdown({
   children,
 }: {
   children: string;
 }) {
-  const { repo, page, follow } = useContext(ForgeLinks),
+  const { repo, page, follow, target } = useContext(ForgeLinks),
     c = useColors();
   const tokens = useMemo(() => {
     if (
       !repo ||
-      !/#(?:\d|issuecomment-)|commit\/|issues\/|pulls?\/|\]\s*[(:\[]/i.test(
+      !/forge-desk-attachments\/images\/|#(?:\d|issuecomment-)|commit\/|issues\/|pulls?\/|\]\s*[(:\[]/i.test(
         children,
       )
     )
@@ -49,7 +93,25 @@ export const ForgeMarkdown = React.memo(function ForgeMarkdown({
   function parts(t: Token): Token[] {
     return "tokens" in t && Array.isArray(t.tokens) ? t.tokens : [];
   }
+  function storedImage(t: Token) {
+    if (
+      !target ||
+      t.type !== "paragraph" ||
+      t.tokens?.length !== 1 ||
+      t.tokens[0].type !== "image"
+    )
+      return;
+    const href = t.tokens[0].href;
+    const prefix = repo + "/blob/forge-desk-attachments/images/";
+    if (!repo.startsWith("https://github.com/") || !href.startsWith(prefix))
+      return;
+    const m = /^([a-f0-9]{64}\.(?:png|jpg|gif|webp))\?raw=true$/.exec(
+      href.slice(prefix.length),
+    );
+    return m ? { href, name: m[1] } : undefined;
+  }
   function needsRouting(t: Token): boolean {
+    if (storedImage(t)) return true;
     if (t.type === "link")
       return !!itemLink(t.href, repo, page) || !!commitLink(t.href, repo, page);
     if (t.type === "text" && !parts(t).length)
@@ -126,6 +188,9 @@ export const ForgeMarkdown = React.memo(function ForgeMarkdown({
   }
   function block(t: Token, key: number): React.ReactNode {
     if (t.type === "space") return null;
+    const image = storedImage(t);
+    if (image && target)
+      return <UploadedImage key={key} target={target} {...image} />;
     let body: React.ReactNode;
     if (!needsRouting(t)) body = native(t.raw);
     else if (t.type === "list")

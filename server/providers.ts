@@ -24,7 +24,7 @@ export type Repository = Pick<
   | "contextLines"
   | "suggest"
   | "change"
->;
+> & { commentImage?: (name: string) => Promise<{ url: string }> };
 type Factory = (c: Connection, repo: string) => Repository;
 const compatible: Factory = (c, repo) => new Forge(c, repo);
 const providers: Record<Connection["kind"], Factory> = {

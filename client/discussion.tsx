@@ -27,6 +27,7 @@ import { Editor } from "./editor";
 import type { Attachment } from "./attachment";
 type Who = {
   attachments?: boolean;
+  imageUploadsOnly?: boolean;
   login: string;
   write: boolean;
   archived: boolean;
@@ -694,6 +695,7 @@ export function Discussion({
           {own ? (
             <Editor
               allowAttachments={who.attachments !== false}
+              imagesOnly={who.imageUploadsOnly}
               target={target}
               value={edit.body}
               set={(body) =>
@@ -941,6 +943,7 @@ export function Discussion({
       {canWrite && !receipt && (
         <Editor
           allowAttachments={who.attachments !== false}
+          imagesOnly={who.imageUploadsOnly}
           target={target}
           value={draft}
           set={save}

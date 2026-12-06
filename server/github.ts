@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readAttachment } from "./attachment.ts";
 import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +16,7 @@ type Kind = Item["kind"];
 type State = "open" | "closed";
 
 const run = promisify(execFile);
+const pendingImageLinks = new Map<string, Promise<void>>();
 const enc = encodeURIComponent;
 const paging = (page: number, limit = 30) =>
   new URLSearchParams({
@@ -229,7 +232,8 @@ export class GitHub implements Repository {
       archived: !!r.archived,
       url: String(r.html_url),
       methods,
-      attachments: false,
+      attachments: true,
+      imageUploadsOnly: true,
     };
   }
   async list(
@@ -599,10 +603,126 @@ export class GitHub implements Repository {
       await rm(dir, { recursive: true, force: true });
     }
   }
+  async commentImage(name: string) {
+    const file = await this.req(
+      "/contents/images/" + enc(name) + "?ref=forge-desk-attachments",
+    );
+    const url = new URL(file.download_url);
+    if (url.origin !== "https://raw.githubusercontent.com")
+      throw Error("无法读取此图片。");
+    return { url: url.href };
+  }
+  private async attachImage(
+    n: number,
+    cmd: Extract<Command, { op: "attach" }>,
+    cwd?: string,
+  ) {
+    const { bytes } = await readAttachment(cmd, cwd);
+    const data = Buffer.from(bytes);
+    const prefix = data.subarray(0, 12);
+    const ext =
+      prefix.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+        ? "png"
+        : prefix.subarray(0, 3).toString("hex") === "ffd8ff"
+          ? "jpg"
+          : ["GIF87a", "GIF89a"].includes(prefix.toString("ascii", 0, 6))
+            ? "gif"
+            : prefix.toString("ascii", 0, 4) === "RIFF" &&
+                prefix.toString("ascii", 8, 12) === "WEBP"
+              ? "webp"
+              : "";
+    if (!ext) throw Error("GitHub 图片支持 PNG、JPEG、GIF 和 WebP。");
+    const branch = "forge-desk-attachments";
+    const path =
+      "images/" + createHash("sha256").update(data).digest("hex") + "." + ext;
+    const blobSha = createHash("sha1")
+      .update("blob " + data.length + "\0")
+      .update(data)
+      .digest("hex");
+    const url =
+      "https://github.com/" +
+      this.repo +
+      "/blob/" +
+      branch +
+      "/" +
+      path +
+      "?raw=true";
+    // A new root commit keeps source files and workflows off the attachment branch.
+    for (let attempt = 0; ; attempt++) {
+      let ref: Row | undefined;
+      try {
+        ref = await this.req("/git/ref/heads/" + branch);
+      } catch (e) {
+        if (!String(e).includes("HTTP 404")) throw e;
+      }
+      if (ref) {
+        try {
+          const file = await this.req(
+            "/contents/" + path + "?ref=" + ref.object.sha,
+          );
+          if (file.sha !== blobSha) throw Error("附件路径已存在且内容不符。");
+          break;
+        } catch (e) {
+          if (!String(e).includes("HTTP 404")) throw e;
+        }
+      }
+      const parent = ref
+        ? await this.req("/git/commits/" + ref.object.sha)
+        : undefined;
+      const blob = await this.req("/git/blobs", "POST", {
+        content: data.toString("base64"),
+        encoding: "base64",
+      });
+      const tree = await this.req("/git/trees", "POST", {
+        base_tree: parent?.tree.sha,
+        tree: [{ path, mode: "100644", type: "blob", sha: blob.sha }],
+      });
+      const commit = await this.req("/git/commits", "POST", {
+        message: "Add Forge Desk comment image",
+        tree: tree.sha,
+        parents: parent ? [ref!.object.sha] : [],
+      });
+      try {
+        if (ref)
+          await this.req("/git/refs/heads/" + branch, "PATCH", {
+            sha: commit.sha,
+            force: false,
+          });
+        else
+          await this.req("/git/refs", "POST", {
+            ref: "refs/heads/" + branch,
+            sha: commit.sha,
+          });
+        break;
+      } catch (e) {
+        if (attempt >= 2 || !/HTTP (409|422)/.test(String(e))) throw e;
+      }
+    }
+    const key = JSON.stringify([this.repo, cmd.cid]);
+    const before = pendingImageLinks.get(key) ?? Promise.resolve();
+    const update = before
+      .catch(() => {})
+      .then(async () => {
+        const comment = await this.comment(n, cmd.cid);
+        const markdown = "![图片](" + url + ")";
+        if (!comment.body.includes(markdown))
+          await this.req("/issues/comments/" + cmd.cid, "PATCH", {
+            body: comment.body + "\n\n" + markdown,
+          });
+      });
+    pendingImageLinks.set(key, update);
+    try {
+      await update;
+    } finally {
+      if (pendingImageLinks.get(key) === update) pendingImageLinks.delete(key);
+    }
+    return { url };
+  }
   async change(
     n: number,
     kind: Kind,
     cmd: Command,
+    cwd?: string,
   ): Promise<{ id?: number; url?: string }> {
     const issue = "/issues/" + n,
       pr = "/pulls/" + n;
@@ -712,6 +832,7 @@ export class GitHub implements Repository {
         break;
       }
       case "attach":
+        return this.attachImage(n, cmd, cwd);
       case "link-assets":
         throw Error("请通过 Markdown 链接引用 GitHub 附件。");
     }

@@ -97,6 +97,7 @@ export const identity = defineRpc({
     write: z.boolean(),
     archived: z.boolean(),
     attachments: z.boolean().optional(),
+    imageUploadsOnly: z.boolean().optional(),
     methods: mergeStyle.array().optional(),
     url: text,
   }),
@@ -110,6 +111,13 @@ export const detail = defineRpc({
   name: "desk.detail",
   input: base.extend({ n: id, kind }),
   output: item,
+});
+export const commentImage = defineRpc({
+  name: "desk.comment-image",
+  input: base.extend({
+    name: text.regex(/^[a-f0-9]{64}\.(png|jpg|gif|webp)$/),
+  }),
+  output: z.object({ url: text.url() }),
 });
 export const comment = defineRpc({
   name: "desk.comment",

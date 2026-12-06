@@ -32,6 +32,7 @@ const tools = [
 ];
 export function Editor({
   allowAttachments = true,
+  imagesOnly = false,
   target,
   value,
   set,
@@ -48,6 +49,7 @@ export function Editor({
   onBlur,
 }: {
   allowAttachments?: boolean;
+  imagesOnly?: boolean;
   target: api.Target;
   value: string;
   set: (s: string) => void;
@@ -113,11 +115,17 @@ export function Editor({
       }
     }
   }
-  const add = (f: Attachment) => setFiles((v) => [...v, f]);
+  const add = (f: Attachment) => {
+    if (imagesOnly && !/\.(png|jpe?g|gif|webp)$/i.test(f.name)) {
+      toast.error("请选择 PNG、JPEG、GIF 或 WebP 图片。");
+      return;
+    }
+    setFiles((v) => [...v, f]);
+  };
   useEffect(() => {
     if (allowAttachments && Platform.OS === "web" && !preview)
       return bindFiles(input.current, add, (s) => toast.error(s));
-  }, [allowAttachments, preview, setFiles]);
+  }, [allowAttachments, imagesOnly, preview, setFiles]);
   const handled = useRef<typeof focusRequest>(undefined);
   useLayoutEffect(() => {
     if (
@@ -353,6 +361,11 @@ export function Editor({
           />
         </>
       )}
+      {imagesOnly && files.length > 0 && (
+        <Txt muted size={12}>
+          图片将随评论保存到此仓库的 forge-desk-attachments 分支。
+        </Txt>
+      )}
       {files.map((f, i) => (
         <Row key={i}>
           <Txt>{f.name}</Txt>
@@ -379,19 +392,42 @@ export function Editor({
               marginRight: "auto",
             }}
           >
-            <Action
-              label="添加附件"
-              icon="Paperclip"
-              iconOnly
-              disabled={busy}
-              onPress={() => {
-                if (
-                  Platform.OS !== "web" ||
-                  !pickFiles(input.current, add, (s) => toast.error(s))
-                )
-                  pathShow(!pathOpen);
-              }}
-            />
+            {Platform.OS === "web" && (
+              <Action
+                label="选择设备照片"
+                icon="Image"
+                iconOnly
+                disabled={busy}
+                onPress={() =>
+                  pickFiles(
+                    input.current,
+                    add,
+                    (s) => toast.error(s),
+                    "image/*",
+                  )
+                }
+              />
+            )}
+            {(!imagesOnly || Platform.OS !== "web") && (
+              <Action
+                label="添加附件"
+                icon="Paperclip"
+                iconOnly
+                disabled={busy}
+                onPress={() => {
+                  if (
+                    Platform.OS !== "web" ||
+                    !pickFiles(
+                      input.current,
+                      add,
+                      (s) => toast.error(s),
+                      imagesOnly ? "image/*" : undefined,
+                    )
+                  )
+                    pathShow(!pathOpen);
+                }}
+              />
+            )}
             {Platform.OS === "web" && (
               <Action
                 label="工作区文件"

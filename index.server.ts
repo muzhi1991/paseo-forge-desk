@@ -53,6 +53,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.detail, async (i, ctx) =>
     (await repository(i, ctx)).item(i.n, i.kind),
   );
+  server.handle(api.commentImage, async (i, ctx) => {
+    const provider = await repository(i, ctx);
+    if (!provider.commentImage) throw Error("当前连接不支持此图片。");
+    return provider.commentImage(i.name);
+  });
   server.handle(api.comment, async (i, ctx) =>
     (await repository(i, ctx)).comment(i.n, i.cid),
   );

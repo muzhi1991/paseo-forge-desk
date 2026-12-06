@@ -1042,11 +1042,12 @@ function Desk({
     pageUrl = item?.url || repoUrl + "/";
   const links = useMemo(
     () => ({
+      target,
       repo: repoUrl,
       page: pageUrl,
       follow: (raw: string) => followRef.current(raw),
     }),
-    [repoUrl, pageUrl],
+    [repoUrl, pageUrl, target],
   );
   return (
     <ForgeLinks.Provider value={links}>

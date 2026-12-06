@@ -60,3 +60,32 @@ test("GitHub uses milestone numbers and protects the reviewed revision", async (
     /已更新/,
   );
 });
+
+test("GitHub rejects non-image bytes before making an attachment commit", async (t) => {
+  const f = new GitHub(config, "o/r");
+  const http = t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.method, "GET");
+    return Response.json({
+      id: 5,
+      issue_url: "https://api.github.com/repos/o/r/issues/2",
+    });
+  });
+  await assert.rejects(
+    f.change(2, "issue", {
+      op: "attach",
+      cid: 5,
+      file: "wrong.png",
+      base64: Buffer.from("not an image").toString("base64"),
+    }),
+    /PNG/,
+  );
+  assert.equal(http.mock.callCount(), 1);
+});
+
+test("GitHub private image URLs must point to the GitHub raw content host", async (t) => {
+  const f = new GitHub(config, "o/r");
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ download_url: "https://example.org/untrusted" }),
+  );
+  await assert.rejects(f.commentImage("abc.png"), /无法读取/);
+});
