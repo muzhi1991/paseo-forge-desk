@@ -32,6 +32,7 @@ const tools = [
 ];
 export function Editor({
   allowAttachments = true,
+  imagesOnly = false,
   target,
   value,
   set,
@@ -48,6 +49,7 @@ export function Editor({
   onBlur,
 }: {
   allowAttachments?: boolean;
+  imagesOnly?: boolean;
   target: api.Target;
   value: string;
   set: (s: string) => void;
@@ -114,12 +116,16 @@ export function Editor({
     }
   }
   const add = (f: Attachment) => {
+    if (imagesOnly && !/\.(png|jpe?g|gif|webp)$/i.test(f.name)) {
+      toast.error("请选择 PNG、JPEG、GIF 或 WebP 图片。");
+      return;
+    }
     setFiles((v) => [...v, f]);
   };
   useEffect(() => {
     if (allowAttachments && Platform.OS === "web" && !preview)
       return bindFiles(input.current, add, (s) => toast.error(s));
-  }, [allowAttachments, preview, setFiles]);
+  }, [allowAttachments, imagesOnly, preview, setFiles]);
   const handled = useRef<typeof focusRequest>(undefined);
   useLayoutEffect(() => {
     if (
@@ -354,6 +360,11 @@ export function Editor({
             }}
           />
         </>
+      )}
+      {files.length > 0 && (
+        <Txt muted size={12}>
+          附件将上传到当前项目的评论附件服务。公开项目的附件可能公开访问。
+        </Txt>
       )}
       {files.map((f, i) => (
         <Row key={i}>

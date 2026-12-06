@@ -27,6 +27,7 @@ import { Editor } from "./editor";
 import type { Attachment } from "./attachment";
 type Who = {
   attachments?: boolean;
+  imagesOnly?: boolean;
   login: string;
   write: boolean;
   archived: boolean;
@@ -132,6 +133,7 @@ export function Discussion({
     id: number;
     remaining: Attachment[];
     uploaded?: number[];
+    urls?: string[];
     next?: "open" | "closed";
   } | null>(null);
   const focusedId = anchor?.focused ? anchor.id : undefined;
@@ -430,23 +432,39 @@ export function Discussion({
   }
   async function finish(r: NonNullable<typeof receipt>) {
     let rest = [...r.remaining];
-    const uploaded = [...(r.uploaded || [])];
-    setReceipt({ ...r, remaining: rest, uploaded: [...uploaded] });
+    let uploaded = [...(r.uploaded || [])],
+      urls = [...(r.urls || [])];
+    const checkpoint = () =>
+      setReceipt({
+        ...r,
+        remaining: rest,
+        uploaded: [...uploaded],
+        urls: [...urls],
+      });
+    checkpoint();
     while (rest.length) {
       const f = rest[0];
-      const uploadedFile = await cmd({
+      const result = await cmd({
         op: "attach",
         cid: r.id,
         file: f.name,
         base64: f.base64,
       });
-      if (uploadedFile.id) uploaded.push(uploadedFile.id);
+      if (result.id) uploaded.push(result.id);
+      else if (result.url) urls.push(result.url);
+      else throw Error("附件服务没有返回附件信息。");
       rest = rest.slice(1);
-      setReceipt({ ...r, remaining: rest, uploaded: [...uploaded] });
+      checkpoint();
     }
     if (uploaded.length) {
       await cmd({ op: "link-assets", cid: r.id, ids: uploaded });
-      setReceipt({ ...r, remaining: [], uploaded: [] });
+      uploaded = [];
+      checkpoint();
+    }
+    while (urls.length) {
+      await cmd({ op: "link-images", cid: r.id, urls: urls.slice(0, 100) });
+      urls = urls.slice(100);
+      checkpoint();
     }
     if (r.next) await cmd({ op: "state", state: r.next });
     setReceipt(null);
@@ -694,6 +712,7 @@ export function Discussion({
           {own ? (
             <Editor
               allowAttachments={who.attachments !== false}
+              imagesOnly={who.imagesOnly}
               target={target}
               value={edit.body}
               set={(body) =>
@@ -941,6 +960,7 @@ export function Discussion({
       {canWrite && !receipt && (
         <Editor
           allowAttachments={who.attachments !== false}
+          imagesOnly={who.imagesOnly}
           target={target}
           value={draft}
           set={save}

@@ -36,7 +36,7 @@ GitHub.com 连接选择 **GitHub**，实例地址为 `https://github.com`。首�
 
 ## 使用与验证
 
-- 讨论支持 Markdown 撰写/预览、格式工具、@ 用户与 bot、# 引用、引用回复、原地编辑、删除、复制 Markdown 和链接。可分别评论、关闭、评论并关闭，或重新打开。GitHub 评论可粘贴已有图片链接，插件已停用 GitHub 附件上传。Forgejo/Gitea 的移动 Web 端点图片图标可打开系统照片选择器，过大的静态照片会缩小后上传。Forgejo/Gitea 支持将附件上传到对应的远端评论。浏览器/桌面 Web 视图支持选择、拖入、粘贴文件（每个 2 MiB）；iOS/Android 原生 App 的插件接口尚未开放系统相册选择器，回形针可附加 daemon 工作区内的可见普通文件（每个 10 MiB）。
+- 讨论支持 Markdown 撰写/预览、格式工具、@ 用户与 bot、# 引用、引用回复、原地编辑、删除、复制 Markdown 和链接。可分别评论、关闭、评论并关闭，或重新打开。GitHub 评论图片使用 GitHub 官方附件服务，支持 PNG、JPEG、GIF 和 WebP，需要写权限及附件服务接受的凭据。上传不会创建分支、提交或仓库文件。普通文件可贴已有链接。Forgejo/Gitea 的移动 Web 端点图片图标可打开系统照片选择器，过大的静态照片会缩小后上传。Forgejo/Gitea 支持将附件上传到对应的远端评论。浏览器/桌面 Web 视图支持选择、拖入、粘贴文件（每个 2 MiB）；iOS/Android 原生 App 的插件接口尚未开放系统相册选择器，回形针可附加 daemon 工作区内的可见普通文件（每个 10 MiB）。
 - PR 支持按文件查看统一 diff、在新旧行起草审查、评论/批准/要求修改，并校验 head。时间线可展开已发布的行评，引用到主讨论。二进制、不可定位或超限的差异可打开原网页。
 - 里程碑支持创建、编辑、关闭、重开、关联和筛选。当前实现对接 Forgejo/Gitea REST v1 和 GitHub.com REST API。GitHub Enterprise Server、GitLab、项目看板及独立 Discussions 属后续范围。
 - 服务端已在 GitHub.com 私有测试仓库、Forgejo 测试仓库及独立 Gitea 1.24.7 实例做过真实读写验证。原生 iPhone/iPad 的系统输入法、文件选择与浮动键盘仍需设备验收。Markdown 使用 Paseo 宿主渲染，公式展示取决于客户端。审查草稿保存在当前标签页的状态中。

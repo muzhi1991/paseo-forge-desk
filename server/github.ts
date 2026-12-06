@@ -1,9 +1,10 @@
 import { promisify } from "node:util";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 
+import { readAttachment } from "./attachment.ts";
 import { mapCommit, mapItem } from "./forge.ts";
 import type { Connection } from "./config.ts";
 import type { Repository } from "./providers.ts";
@@ -229,7 +230,8 @@ export class GitHub implements Repository {
       archived: !!r.archived,
       url: String(r.html_url),
       methods,
-      attachments: false,
+      attachments: !!r.permissions?.push,
+      imagesOnly: true,
     };
   }
   async list(
@@ -608,21 +610,137 @@ export class GitHub implements Repository {
       throw Error("无法读取此图片。");
     return { url: url.href };
   }
+  private async uploadCommentImage(
+    cmd: Extract<Command, { op: "attach" }>,
+    cwd?: string,
+  ) {
+    const repo = await this.req("");
+    if (
+      !repo.permissions?.push ||
+      repo.archived ||
+      !Number.isSafeInteger(repo.id)
+    )
+      throw Error("当前账号无法上传此仓库的评论图片。");
+    const { bytes, filename } = await readAttachment(cmd, cwd);
+    const b = Buffer.from(bytes);
+    const mime =
+      b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+        ? "image/png"
+        : b.subarray(0, 3).toString("hex") === "ffd8ff"
+          ? "image/jpeg"
+          : ["GIF87a", "GIF89a"].includes(b.toString("ascii", 0, 6))
+            ? "image/gif"
+            : b.toString("ascii", 0, 4) === "RIFF" &&
+                b.toString("ascii", 8, 12) === "WEBP"
+              ? "image/webp"
+              : "";
+    if (!mime) throw Error("请选择 PNG、JPEG、GIF 或 WebP 图片。");
+    const endpoint =
+      "https://uploads.github.com/user-attachments/assets?" +
+      new URLSearchParams({
+        name: filename,
+        content_type: mime,
+        repository_id: String(repo.id),
+      });
+    let asset;
+    if (this.connection.token || this.connection.tokenEnv) {
+      const token = this.connection.tokenEnv
+        ? process.env[this.connection.tokenEnv]
+        : this.connection.token;
+      if (!token) throw Error("GitHub 连接缺少凭据。");
+      const response = await fetch(endpoint, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(25000),
+        headers: {
+          Authorization: "Bearer " + token,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/octet-stream",
+          "User-Agent": "paseo-forge-desk",
+        },
+        body: b,
+      });
+      if (!response.ok)
+        throw Error(
+          "GitHub 官方附件服务拒绝上传（HTTP " +
+            response.status +
+            "），请核对令牌权限和凭据类型。",
+        );
+      asset = await response.json();
+    } else {
+      // gh sets the required Content-Length when --input names a regular file.
+      const dir = await mkdtemp(join(tmpdir(), "forge-desk-upload-"));
+      try {
+        const file = join(dir, "image");
+        await writeFile(file, b, { mode: 0o600 });
+        const { stdout } = await run(
+          "gh",
+          [
+            "api",
+            "--hostname",
+            "github.com",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/octet-stream",
+            "-H",
+            "Accept: application/vnd.github+json",
+            endpoint,
+            "--input",
+            file,
+          ],
+          { timeout: 25000 },
+        );
+        asset = JSON.parse(stdout);
+      } catch (error) {
+        const status = String((error as { stderr?: string }).stderr).match(
+          /HTTP (\d{3})/,
+        );
+        throw Error(
+          status
+            ? "GitHub 官方附件上传失败（HTTP " + status[1] + "）。"
+            : "GitHub 附件上传结果未知，请检查网络和 daemon 的 gh 登录。",
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+    if (
+      typeof asset?.url !== "string" ||
+      !/^https:\/\/github\.com\/user-attachments\/assets\/[a-zA-Z0-9-]+$/.test(
+        asset.url,
+      )
+    )
+      throw Error("GitHub 未返回可用的官方附件链接。");
+    return { url: asset.url };
+  }
   async change(
     n: number,
     kind: Kind,
     cmd: Command,
+    cwd?: string,
   ): Promise<{ id?: number; url?: string }> {
-    if (cmd.op === "attach" || cmd.op === "link-assets")
-      throw Error("GitHub 附件上传已停用，可在评论中粘贴已有链接。");
+    if (cmd.op === "link-assets") throw Error("GitHub 附件使用官方链接。");
     const issue = "/issues/" + n,
       pr = "/pulls/" + n;
     if ("cid" in cmd) {
       const comment = await this.comment(n, cmd.cid);
+      if (cmd.op === "link-images") {
+        const additions = [...new Set(cmd.urls)]
+          .filter((url) => !comment.body.includes("(" + url + ")"))
+          .map((url) => "![图片](" + url + ")");
+        if (additions.length)
+          await this.req("/issues/comments/" + cmd.cid, "PATCH", {
+            body: [comment.body, ...additions].filter(Boolean).join("\n\n"),
+          });
+        return {};
+      }
       if ("updated" in cmd && cmd.updated && cmd.updated !== comment.updated)
         throw Error("评论已更新，请刷新。");
     }
     switch (cmd.op) {
+      case "attach":
+        return this.uploadCommentImage(cmd, cwd);
       case "create":
         return {
           id: (

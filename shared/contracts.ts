@@ -97,6 +97,7 @@ export const identity = defineRpc({
     write: z.boolean(),
     archived: z.boolean(),
     attachments: z.boolean().optional(),
+    imagesOnly: z.boolean().optional(),
     methods: mergeStyle.array().optional(),
     url: text,
   }),
@@ -245,6 +246,18 @@ export const command = z.discriminatedUnion("op", [
     op: z.literal("link-assets"),
     cid: id,
     ids: id.array().min(1).max(100),
+  }),
+  z.object({
+    op: z.literal("link-images"),
+    cid: id,
+    urls: z
+      .array(
+        text.regex(
+          /^https:\/\/github\.com\/user-attachments\/assets\/[a-zA-Z0-9-]+$/,
+        ),
+      )
+      .min(1)
+      .max(100),
   }),
   z.object({ op: z.literal("delete"), cid: id, updated: text }),
   z.object({ op: z.literal("state"), state }),

@@ -886,6 +886,8 @@ export class Forge {
           { content: cmd.emoji },
         );
         break;
+      case "link-images":
+        throw Error("当前连接使用评论附件 ID。");
       case "attach": {
         const { bytes, filename } = await readAttachment(cmd, cwd);
         const data = new FormData();
