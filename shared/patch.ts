@@ -1,3 +1,5 @@
+import DiffMatchPatch from "./vendor/diff-match-patch/index.cjs";
+
 export type Span = { text: string; changed: boolean };
 export type Gap = {
   old: number;
@@ -21,50 +23,45 @@ function tokens(text: string) {
   );
 }
 
-function append(out: Span[], text: string, changed: boolean) {
-  const last = out.at(-1);
-  if (last && last.changed === changed) last.text += text;
-  else out.push({ text, changed });
-}
+// Forgejo services/gitdiff/highlightdiff.go applies both cleanups with edit cost 100.
+const differ = new DiffMatchPatch();
+differ.Diff_EditCost = 100;
+// Bound Myers search on unrelated lines in the mobile UI. The engine first
+// trims matching ends and can return a coarse replacement on timeout.
+differ.Diff_Timeout = 0.012;
 
-// Long unrelated lines retain their line tint; bound the LCS work per pair.
 function highlight(a: PatchRow, b: PatchRow) {
-  if (a.text.length > 2048 || b.text.length > 2048) return;
-  const x = tokens(a.text.slice(1)),
-    y = tokens(b.text.slice(1)),
-    stride = y.length + 1;
-  if (!x.length || !y.length || x.length * y.length > 8000) return;
-  const table = new Uint16Array((x.length + 1) * stride);
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--) {
-      const k = i * stride + j;
-      table[k] =
-        x[i] === y[j]
-          ? 1 + table[k + stride + 1]
-          : Math.max(table[k + stride], table[k + 1]);
+  const edits = differ.diff_main(a.text.slice(1), b.text.slice(1), false);
+  differ.diff_cleanupSemantic(edits);
+  differ.diff_cleanupEfficiency(edits);
+  if (!edits.some(([op]) => op === 0)) return;
+
+  function spansFor(side: -1 | 1) {
+    const spans: Span[] = [];
+    for (const [op, text] of edits) {
+      if (op !== 0 && op !== side) continue;
+      // The JS port compares UTF-16 units. Keep each displayed glyph intact
+      // when, for example, two emoji share their high surrogate.
+      const previous = spans.at(-1);
+      if (
+        previous &&
+        /[\uD800-\uDBFF]$/.test(previous.text) &&
+        /^[\uDC00-\uDFFF]/.test(text)
+      ) {
+        const pair = previous.text.slice(-1) + text[0];
+        previous.text = previous.text.slice(0, -1);
+        if (!previous.text) spans.pop();
+        spans.push({ text: pair, changed: true });
+        if (text.length > 1)
+          spans.push({ text: text.slice(1), changed: op !== 0 });
+      } else {
+        spans.push({ text, changed: op !== 0 });
+      }
     }
-  const left: Span[] = [],
-    right: Span[] = [];
-  let i = 0,
-    j = 0,
-    common = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
-      common += x[i].trim().length;
-      append(left, x[i++], false);
-      append(right, y[j++], false);
-    } else if (
-      i < x.length &&
-      (j === y.length ||
-        table[(i + 1) * stride + j] >= table[i * stride + j + 1])
-    )
-      append(left, x[i++], true);
-    else append(right, y[j++], true);
+    return spans;
   }
-  if (common >= Math.min(a.text.length, b.text.length) * 0.16) {
-    a.spans = left;
-    b.spans = right;
-  }
+  a.spans = spansFor(-1);
+  b.spans = spansFor(1);
 }
 
 // Match similar lines in source order when an edit also inserts/removes lines.
@@ -72,7 +69,7 @@ function highlightBlock(removed: PatchRow[], added: PatchRow[]) {
   const m = removed.length,
     n = added.length;
   if (!m || !n) return;
-  if (m * n > 256 || (m === 1 && n === 1)) {
+  if (m * n > 256 || m === n) {
     for (let i = 0; i < Math.min(m, n); i++) highlight(removed[i], added[i]);
     return;
   }

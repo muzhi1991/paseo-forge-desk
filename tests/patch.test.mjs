@@ -4,7 +4,8 @@ import { patchRows } from "../shared/patch.ts";
 import { Forge } from "../server/forge.ts";
 
 test("replacement spans preserve source text and isolate two separate edits", () => {
-  const rows = patchRows("@@ -3 +3 @@\n-费用 = base + 3;\n+税用 = base + 5;");
+  const middle = " unmodified expression ".repeat(6);
+  const rows = patchRows(`@@ -3 +3 @@\n-费用${middle}3;\n+税用${middle}5;`);
   const changes = rows.filter((r) => r.spans);
   assert.deepEqual(
     changes.map((r) => r.spans.filter((s) => s.changed).map((s) => s.text)),
@@ -131,4 +132,44 @@ test("sequential file reads reuse the PR diff and check the revision on cache hi
   head = "next";
   await assert.rejects(forge.diff(7, "a", "", "first"), /刷新/);
   assert.equal(downloads, 1);
+});
+
+test("long CJK replacements highlight the edited phrase on both sides", () => {
+  const prefix = "这是一段用于验证中文行内差异的公共前文。".repeat(8) + "“";
+  const suffix = "，下文在本次修改中保持一致。".repeat(8);
+  const before = "甲方交付清单”";
+  const after = "乙方验收及交付清单”（含附录和补充材料）";
+  for (const repeats of [1, 30]) {
+    const left = prefix.repeat(repeats),
+      right = suffix.repeat(repeats);
+    const rows = patchRows(
+      `@@ -1 +1 @@\n-${left}${before}${right}\n+${left}${after}${right}`,
+    );
+    for (const [row, phrase] of [
+      [rows[1], before],
+      [rows[2], after],
+    ]) {
+      assert.deepEqual(row.spans, [
+        { text: left, changed: false },
+        { text: phrase, changed: true },
+        { text: right, changed: false },
+      ]);
+    }
+  }
+});
+
+test("adjacent emoji replacements render whole code points", () => {
+  const rows = patchRows("@@ -1 +1 @@\n-old 😀 end\n+old 😃 end");
+  for (const [row, emoji] of [
+    [rows[1], "😀"],
+    [rows[2], "😃"],
+  ]) {
+    assert.equal(
+      row.spans
+        .filter((s) => s.changed)
+        .map((s) => s.text)
+        .join(""),
+      emoji,
+    );
+  }
 });
