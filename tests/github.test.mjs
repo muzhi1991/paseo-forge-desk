@@ -61,25 +61,18 @@ test("GitHub uses milestone numbers and protects the reviewed revision", async (
   );
 });
 
-test("GitHub rejects non-image bytes before making an attachment commit", async (t) => {
+test("GitHub attachment commands never read files or issue network requests", async (t) => {
   const f = new GitHub(config, "o/r");
-  const http = t.mock.method(globalThis, "fetch", async (url, opts) => {
-    assert.equal(opts.method, "GET");
-    return Response.json({
-      id: 5,
-      issue_url: "https://api.github.com/repos/o/r/issues/2",
-    });
+  const http = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected request");
   });
-  await assert.rejects(
-    f.change(2, "issue", {
-      op: "attach",
-      cid: 5,
-      file: "wrong.png",
-      base64: Buffer.from("not an image").toString("base64"),
-    }),
-    /PNG/,
-  );
-  assert.equal(http.mock.callCount(), 1);
+  for (const command of [
+    { op: "attach", cid: 5, file: "photo.png", base64: "iVBORw0KGgo=" },
+    { op: "attach", cid: 5, file: "workspace/photo.png" },
+    { op: "link-assets", cid: 5, ids: [8] },
+  ])
+    await assert.rejects(f.change(2, "issue", command), /上传已停用/);
+  assert.equal(http.mock.callCount(), 0);
 });
 
 test("GitHub private image URLs must point to the GitHub raw content host", async (t) => {

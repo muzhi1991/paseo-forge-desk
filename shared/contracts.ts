@@ -97,7 +97,6 @@ export const identity = defineRpc({
     write: z.boolean(),
     archived: z.boolean(),
     attachments: z.boolean().optional(),
-    imageUploadsOnly: z.boolean().optional(),
     methods: mergeStyle.array().optional(),
     url: text,
   }),
