@@ -12,6 +12,7 @@ import { useReplyViewport } from "./useReplyViewport";
 import { ActionMenu, MenuHost, PickerPage } from "./menu";
 import { Action, uncertainWrite } from "./ui";
 import React, {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -145,7 +146,14 @@ const persisted = z.object({
 const empty = { connection: "", repo: "", drafts: {}, reviews: {} };
 export function Panel(props: PluginWorkspacePanelProps) {
   const [width, setWidth] = useState(0),
-    [prefs, save] = useTabState<Prefs>(props.tab, persisted, empty);
+    [prefs, saveTabState] = useTabState<Prefs>(props.tab, persisted, empty);
+  const save = useCallback(
+    (next: Prefs) => {
+      // Paseo validates tab state before serialization, so omit undefined fields here.
+      saveTabState(JSON.parse(JSON.stringify(next)) as Prefs);
+    },
+    [saveTabState],
+  );
   const modified =
     Object.values(prefs.drafts).some((s) => !!s.trim()) ||
     Object.values(prefs.reviews).some(
