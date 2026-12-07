@@ -4,7 +4,7 @@
 
 ## 安装
 
-需要 Paseo 0.19.1 或以上。在运行 **Paseo daemon** 的机器上安装 Git 来源的插件：
+需要 Paseo 0.16.0 或以上。在运行 **Paseo daemon** 的机器上安装 Git 来源的插件：
 
 ```sh
 paseo plugin install https://github.com/muzhi1991/paseo-forge-desk.git

@@ -103,6 +103,7 @@ const historyEntry = z.object({
 });
 const historyLimit = 50;
 const persisted = z.object({
+  editScope: z.string().optional(),
   browse: z.boolean().optional(),
   selectionScope: z.string().optional(),
   connection: z.string(),
@@ -147,13 +148,24 @@ const empty = { connection: "", repo: "", drafts: {}, reviews: {} };
 export function Panel(props: PluginWorkspacePanelProps) {
   const [width, setWidth] = useState(0),
     [prefs, saveTabState] = useTabState<Prefs>(props.tab, persisted, empty);
+  // Older hosts expose tab state but do not supply a stable tab ID.
+  const [fallbackScope] = useState(
+    () => `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  );
+  const hostTabId =
+    "id" in props.tab && typeof props.tab.id === "string" ? props.tab.id : undefined;
+  const editScope = hostTabId ?? prefs.editScope ?? fallbackScope;
   const save = useCallback(
     (next: Prefs) => {
       // Paseo validates tab state before serialization, so omit undefined fields here.
-      saveTabState(JSON.parse(JSON.stringify(next)) as Prefs);
+      const state = hostTabId ? next : { ...next, editScope };
+      saveTabState(JSON.parse(JSON.stringify(state)) as Prefs);
     },
-    [saveTabState],
+    [saveTabState, hostTabId, editScope],
   );
+  useEffect(() => {
+    if (!hostTabId && !prefs.editScope) save(prefs);
+  }, [hostTabId, prefs, save]);
   const modified =
     Object.values(prefs.drafts).some((s) => !!s.trim()) ||
     Object.values(prefs.reviews).some(
@@ -269,7 +281,7 @@ export function Panel(props: PluginWorkspacePanelProps) {
                   prefs.repo === selected.repo &&
                   prefs.connection === selected.connection,
               }}
-              tabId={props.tab.id}
+              tabId={editScope}
               picker={picker}
               wide={width >= 700}
               width={width}

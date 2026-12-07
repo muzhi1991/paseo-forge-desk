@@ -2,5 +2,5 @@
   "id": "forge-desk",
   "name": "Forge Desk",
   "description": "Issues, pull requests, reviews and milestones in a workspace tab or the Explorer.",
-  "requirements": { "paseo": ">=0.19.1" }
+  "requirements": { "paseo": ">=0.16.0" }
 }
