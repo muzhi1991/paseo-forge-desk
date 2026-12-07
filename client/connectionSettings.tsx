@@ -393,10 +393,11 @@ function ConnectionForm({
     report("");
     fail("");
   }
+  const connectionId = id.trim() || (kind === "github" ? "github" : "");
   async function submit(save: boolean) {
     setBusy(true);
     edited();
-    const record = { id: id.trim(), url: url.trim(), kind };
+    const record = { id: connectionId, url: url.trim(), kind };
     try {
       const { login } = await verify({
         ...record,
@@ -417,7 +418,7 @@ function ConnectionForm({
   }
   const disabled =
     busy ||
-    !id.trim() ||
+    !connectionId ||
     !url.trim() ||
     (!current && kind !== "github" && !token.trim());
   return (
@@ -438,7 +439,7 @@ function ConnectionForm({
         {!current && (
           <SettingsInput
             label="连接名称"
-            placeholder="home"
+            placeholder={kind === "github" ? "默认 github" : "例如 team（英文、数字、点、下划线或连字符）"}
             onChangeText={(text) => {
               edited();
               setId(text);
@@ -474,7 +475,7 @@ function ConnectionForm({
           disabled={busy || kind === "github"}
         />
         <SettingsInput
-          label="访问令牌"
+          label={kind === "github" ? "GitHub 访问令牌" : "访问令牌"}
           secureTextEntry
           placeholder={
             current

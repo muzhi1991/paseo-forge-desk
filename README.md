@@ -1,45 +1,77 @@
 # Paseo Forge Desk
 
-在 Paseo 右侧 Explorer 或工作区标签页处理 GitHub、Forgejo 和 Gitea 的议题、PR 与里程碑。两处使用同一个原生面板，按面板宽度布局。窄栏点开任务后显示详情，700 px 起支持列表与详情并排，阅读 diff 时可收起列表。
+在 Paseo 工作区里处理 Forgejo、Gitea 和 GitHub.com 的 Issue、Pull Request 和里程碑。可以把 Forge Desk 加到右侧 Explorer，也可以在中间标签页打开。窄栏和手机采用单列阅读，宽面板可并排显示列表与详情。
 
 ## 安装
 
-需要 Paseo 0.19.1 或以上。在 daemon 所在机器运行：
+需要 Paseo 0.19.1 或以上。在运行 **Paseo daemon** 的机器上安装 Git 来源的插件：
 
 ```sh
 paseo plugin install https://github.com/muzhi1991/paseo-forge-desk.git
 paseo plugin ls forge-desk
 ```
 
-在客户端按提示允许 Forge Desk 运行。在工作区新建标签页时选 **Forge Desk**，或在右侧 Explorer 的面板选择器打开它。
+状态为 `running` 后，在工作区的 Explorer 点 **＋ → Forge Desk**。要放在中间，使用工作区的新建标签页菜单。更新已有 Git 安装可运行 `paseo plugin update forge-desk`。
 
-## 连接仓库
+## 第一次连接 GitHub
 
-在 **设置 → 插件 → 已安装 → Forge Desk** 的「远端服务器」列表点编辑或「添加服务器」，填写实例根 URL 和访问令牌。点击 **验证连接** 查看登录账号，点击 **保存** 验证并写入 daemon。编辑已有连接可留空令牌以沿用原凭据，更换地址时需要重新输入令牌。
+1. 打开 **设置 → 插件 → 已安装 → Forge Desk**。首次打开会进入「添加服务器」。
+2. 服务类型选 **GitHub**。URL 自动填为 `https://github.com`，连接名称留空默认用 `github`。添加第二个 GitHub 身份时，填写另一个名称。
+3. 粘贴有权访问目标仓库的 **GitHub 访问令牌**。点 **验证连接**，确认显示的是预期账号，然后点 **保存**。如果 daemon 所在用户已经用 `gh auth login` 登录 GitHub.com，也可以留空令牌。
+4. 打开含 GitHub remote 的工作区。插件优先匹配 `origin`。如果要查看另一个仓库，打开顶部仓库菜单，选 **搜索其他仓库**。同一菜单可以切换已匹配的直接子模块，或在修改 Git remote 后重新检测。
 
-GitHub.com 连接选择 **GitHub**，实例地址为 `https://github.com`。首次添加可留空令牌，Forge Desk 将使用 daemon 所在用户的 `gh auth login` 登录；也可输入独立 token。验证连接仅确认登录账号，具体仓库操作仍取决于账号权限、token 权限和分支规则。
+验证连接检查的是账号身份。使用 fine-grained personal access token 时，在 GitHub 为令牌选择正确的资源所有者和目标仓库，再按需要授予以下仓库权限。组织审批和受保护分支规则仍然生效。
 
-如需使用环境变量或配置 SSH 别名，也可在 daemon 主机创建仅自己可读的 `~/.config/forge-desk/connections.json`。服务地址、凭据和仓库清单都放在这台机器上。文件路径可通过 daemon 的 `FORGE_DESK_CONFIG` 环境变量指定。
+| 要使用的功能 | 建议的 GitHub 仓库权限 |
+| --- | --- |
+| 查看 Issue、PR、文件与提交 | Issues、Pull requests、Contents 设为 Read |
+| 创建或关闭 Issue、管理评论和里程碑 | Issues 设为 Read and write |
+| 提交 PR 审查、修改 PR 状态 | Pull requests 设为 Read and write |
+| 合并 PR、合并后清理同仓库源分支 | Contents 设为 Read and write；daemon 需要 Git 才能执行源分支清理 |
+| 查看 CI 检查 | Checks 和 Commit statuses 设为 Read |
+
+[GitHub 令牌设置](https://github.com/settings/personal-access-tokens) · [GitHub REST 权限对照](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
+
+## 连接 Forgejo 或 Gitea
+
+在同一设置页添加服务器，选择实际的服务类型，填一个连接名称（如 `team`）、实例根地址（如 `https://git.example.org`）和该实例签发的访问令牌。验证后保存。实例地址可以含部署子路径，仓库路径和 API 后缀应省略。编辑已有连接时留空令牌会沿用原凭据。已配置的服务器可分别验证、编辑或删除。
+
+凭据由 daemon 保存于 `~/.config/forge-desk/connections.json`。插件写入的文件权限为 `0600`，文件内直接填写的 token 为明文。也可通过 `FORGE_DESK_CONFIG` 指定配置文件，用 `tokenEnv` 引用 daemon 进程可见的环境变量：
 
 ```json
 {
-  "connections": [{
-    "id": "team",
-    "kind": "forgejo",
-    "url": "https://forge.example.org",
-    "tokenEnv": "FORGE_DESK_TEAM_TOKEN"
-  }]
+  "connections": [
+    { "id": "team", "kind": "forgejo", "url": "https://git.example.org", "tokenEnv": "FORGE_DESK_TEAM_TOKEN" }
+  ]
 }
 ```
 
-令牌环境变量需对 daemon 进程可见。也可在权限为 `0600` 的私有连接文件内设置 `token`。Gitea 使用 `"kind": "gitea"`。账号需要目标仓库与议题的读取权限，评论、审查或更改状态还需相应写入权限。打开工作区后，面板从 Git fetch remote 读取仓库路径并匹配已配置的实例。优先使用 origin；没有匹配的 origin 时使用唯一匹配项，有歧义时可手选。仓库菜单首先列出当前工作区的远端和绑定。「子模块」列出根仓库 .gitmodules 中能匹配已配置服务器的直接子模块；无需初始化。「搜索其他仓库」可选择服务器并按名称分页查找该账号有权访问的项目。切换仅影响当前 Forge Desk 标签页。仓库选择器中的「重新检测 Git remote」可用于更换 remote 后刷新。优先使用的 `bindings` 可将工作区 ID 映射到 `{"connection":"team","repo":"team/project"}`。
+## 在面板里可以做什么
 
-## 使用与验证
+- **Issue 与讨论**：搜索、创建、关闭和重开 Issue；撰写或预览 Markdown，引用回复、编辑或删除评论，使用 @ 和 # 补全，以及从时间线跳到关联的评论、PR 或提交。
+- **代码审查**：按文件或单个提交浏览 diff，折叠文件、展开上下文、查看行内高亮。在新旧行上写审查意见，提交评论、批准或要求修改。GitHub 限制作者批准或要求修改自己的 PR。
+- **合并**：按仓库允许的方式合并，查看检查结果，并可选择清理符合条件的源分支。提交审查及合并时会校验 PR 的 head。
+- **里程碑**：创建、修改、关闭、重开，将 Issue 或 PR 关联到里程碑，并按里程碑查找任务。
+- **附件**：Forgejo/Gitea 上传到远端评论的附件服务。GitHub 图片走官方附件服务，支持 PNG、JPEG、GIF、WebP，取决于该服务接受的凭据；普通文件可粘贴已有链接。上传图片不会创建仓库文件、提交或分支。Web 端支持设备选图、粘贴或拖入（单文件 2 MiB）；原生 iOS/Android 插件面板当前可选 daemon 工作区文件（单文件 10 MiB），系统相册选择器尚未开放。
 
-- 讨论支持 Markdown 撰写/预览、格式工具、@ 用户与 bot、# 引用、引用回复、原地编辑、删除、复制 Markdown 和链接。可分别评论、关闭、评论并关闭，或重新打开。GitHub 评论图片使用 GitHub 官方附件服务，支持 PNG、JPEG、GIF 和 WebP，需要写权限及附件服务接受的凭据。上传不会创建分支、提交或仓库文件。普通文件可贴已有链接。Forgejo/Gitea 的移动 Web 端点图片图标可打开系统照片选择器，过大的静态照片会缩小后上传。Forgejo/Gitea 支持将附件上传到对应的远端评论。浏览器/桌面 Web 视图支持选择、拖入、粘贴文件（每个 2 MiB）；iOS/Android 原生 App 的插件接口尚未开放系统相册选择器，回形针可附加 daemon 工作区内的可见普通文件（每个 10 MiB）。
-- PR 支持按文件查看统一 diff、在新旧行起草审查、评论/批准/要求修改，并校验 head。时间线可展开已发布的行评，引用到主讨论。二进制、不可定位或超限的差异可打开原网页。
-- 里程碑支持创建、编辑、关闭、重开、关联和筛选。当前实现对接 Forgejo/Gitea REST v1 和 GitHub.com REST API。GitHub Enterprise Server、GitLab、项目看板及独立 Discussions 属后续范围。
-- 服务端已在 GitHub.com 私有测试仓库、Forgejo 测试仓库及独立 Gitea 1.24.7 实例做过真实读写验证。原生 iPhone/iPad 的系统输入法、文件选择与浮动键盘仍需设备验收。Markdown 使用 Paseo 宿主渲染，公式展示取决于客户端。审查草稿保存在当前标签页的状态中。
-- [功能设计](docs/features.md)、[架构设计](docs/architecture.md)、[交互原型](docs/interaction.html) 描述完整目标体验。
+支持的 GitHub 服务为 GitHub.com。GitHub Enterprise Server、GitLab、项目看板和独立 Discussions 属于后续范围。设计文档覆盖的范围更广。[功能设计](docs/features.md) · [架构](docs/architecture.md) · [交互原型](docs/interaction.html)
 
-开发验证使用 Node.js 22.13+，运行 `npm ci`、`npm run typecheck`、`npm test`。本地开发可使用 `paseo plugin install "$PWD"` 安装，再用 `paseo plugin reload forge-desk` 加载修改。
+## 开发与依赖
+
+使用 Node.js 22.13 或以上版本：
+
+```sh
+npm ci
+npm run typecheck
+npm test
+paseo plugin install "$PWD"
+paseo plugin reload forge-desk
+```
+
+Git 安装直接加载源码，无需在安装时运行 npm。React、React Native、React Query、Zod 和插件 SDK 由 Paseo 宿主提供。源码内随附 Marked 15.0.12 用于解析 Markdown，以及 diff-match-patch 1.0.5 的差异计算部分用于行内高亮。对应的第三方许可随源码分发。[Marked 许可证](client/vendor/marked/LICENSE.md) · [diff-match-patch 许可证](shared/vendor/diff-match-patch/LICENSE)
+
+维护者可用 `npm pack --dry-run` 检查可分发文件。打包清单只收录运行入口、面板、适配器、共享代码及附带的许可；交互原型、开发截图和测试保留在 Git 仓库中。
+
+## 许可证
+
+原创代码采用 [MIT 许可证](LICENSE)。随附第三方代码适用各自目录内的许可证。
