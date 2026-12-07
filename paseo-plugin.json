@@ -2,5 +2,7 @@
   "id": "forge-desk",
   "name": "Forge Desk",
   "description": "Issues, pull requests, reviews and milestones in a workspace tab or the Explorer.",
+  "icon": "assets/icon.png",
+  "media": ["assets/review.png"],
   "requirements": { "paseo": ">=0.16.0" }
 }
