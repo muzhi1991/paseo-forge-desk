@@ -3,6 +3,13 @@
   "name": "Forge Desk",
   "description": "Issues, pull requests, reviews and milestones in a workspace tab or the Explorer.",
   "icon": "assets/icon.png",
-  "media": ["assets/review.png"],
+  "media": [
+    "assets/desktop-sidebar.webp",
+    "assets/desktop-diff.webp",
+    "assets/mobile-issue.webp",
+    "assets/mobile-pull.webp",
+    "assets/mobile-commits.webp",
+    "assets/mobile-diff.webp"
+  ],
   "requirements": { "paseo": ">=0.16.0" }
 }

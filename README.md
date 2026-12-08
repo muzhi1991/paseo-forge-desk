@@ -2,6 +2,10 @@
 
 在 Paseo 工作区里处理 Forgejo、Gitea 和 GitHub.com 的 Issue、Pull Request 和里程碑。可以把 Forge Desk 加到右侧 Explorer，也可以在中间标签页打开。窄栏和手机采用单列阅读，宽面板可并排显示列表与详情。
 
+![桌面工作区中，项目文档和右侧 Forge Desk 的议题讨论并排显示](assets/desktop-sidebar.webp)
+
+[桌面 PR 差异](assets/desktop-diff.webp) · [手机 Issue](assets/mobile-issue.webp) · [手机 PR 对话与合并](assets/mobile-pull.webp) · [提交列表](assets/mobile-commits.webp) · [手机逐行差异](assets/mobile-diff.webp)
+
 ## 安装
 
 需要 Paseo 0.16.0 或以上。在运行 **Paseo daemon** 的机器上安装 Git 来源的插件：
