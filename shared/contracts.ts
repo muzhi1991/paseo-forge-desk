@@ -102,6 +102,12 @@ export const identity = defineRpc({
     url: text,
   }),
 });
+const count = z.number().int().nonnegative().nullable();
+export const listCounts = defineRpc({
+  name: "desk.list-counts",
+  input: base.extend({ state, q: text, milestone: z.number() }),
+  output: z.object({ issue: count, pull: count }),
+});
 export const list = defineRpc({
   name: "desk.list",
   input: base.extend({ kind, state, page, q: text, milestone: z.number() }),

@@ -113,3 +113,48 @@ test("GitHub private image URLs must point to the GitHub raw content host", asyn
   );
   await assert.rejects(f.commentImage("abc.png"), /无法读取/);
 });
+
+test("tab counts use GitHub's complete filtered total, including merged PRs in closed", async (t) => {
+  const f = new GitHub(config, "o/r");
+  let incomplete = false;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/milestones/7"))
+      return Response.json({ title: "Next release" });
+    assert.equal(parsed.searchParams.get("per_page"), "1");
+    assert.equal(
+      parsed.searchParams.get("q"),
+      'repo:o/r is:pr is:closed milestone:"Next release" in:title "retry"',
+    );
+    return Response.json({
+      total_count: 54,
+      incomplete_results: incomplete,
+      items: [{}],
+    });
+  });
+  assert.equal(await f.count("pull", "closed", "retry", 7), 54);
+  incomplete = true;
+  assert.equal(await f.count("pull", "closed", "retry", 7), null);
+});
+
+test("repository totals count merged PRs and issues separately without the search index", async (t) => {
+  const f = new GitHub(config, "o/r");
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(new URL(url).pathname, "/graphql");
+    assert.deepEqual(JSON.parse(init.body).variables, {
+      owner: "o",
+      name: "r",
+      issues: ["CLOSED"],
+      pulls: ["CLOSED", "MERGED"],
+    });
+    return Response.json({
+      data: {
+        repository: {
+          issues: { totalCount: 0 },
+          pullRequests: { totalCount: 55 },
+        },
+      },
+    });
+  });
+  assert.deepEqual(await f.counts("closed", "", 0), { issue: 0, pull: 55 });
+});

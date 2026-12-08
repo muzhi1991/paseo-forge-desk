@@ -8,6 +8,7 @@ export type Repository = Pick<
   | "searchRepositories"
   | "identity"
   | "list"
+  | "counts"
   | "item"
   | "timeline"
   | "timelineAnchor"

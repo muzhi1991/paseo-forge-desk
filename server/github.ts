@@ -234,6 +234,78 @@ export class GitHub implements Repository {
       imagesOnly: true,
     };
   }
+  private async searchItems(
+    kind: Kind,
+    state: State,
+    page: number,
+    q: string,
+    milestone: number,
+    limit: number,
+  ) {
+    let search =
+      "repo:" +
+      this.repo +
+      " is:" +
+      (kind === "pull" ? "pr" : "issue") +
+      " is:" +
+      state;
+    if (milestone) {
+      const ms = await this.req("/milestones/" + milestone);
+      search += " milestone:" + JSON.stringify(ms.title);
+    }
+    if (q.trim()) search += " in:title " + JSON.stringify(q.trim());
+    return this.api(
+      "/search/issues?q=" +
+        enc(search) +
+        "&sort=created&order=desc&" +
+        paging(page, limit),
+    );
+  }
+  async counts(state: State, q: string, milestone: number) {
+    if (q.trim() || milestone) {
+      const [issue, pull] = await Promise.all([
+        this.count("issue", state, q, milestone),
+        this.count("pull", state, q, milestone),
+      ]);
+      return { issue, pull };
+    }
+    // The search index may lag or omit PRs. Repository connections count the
+    // same PRs as the pulls endpoint, including merged PRs in the closed tab.
+    const [owner, name] = this.repo.split("/");
+    const result = await this.api("/graphql", "POST", {
+      query: `query($owner:String!, $name:String!, $issues:[IssueState!]!, $pulls:[PullRequestState!]!) {
+        repository(owner:$owner, name:$name) {
+          issues(states:$issues) { totalCount }
+          pullRequests(states:$pulls) { totalCount }
+        }
+      }`,
+      variables: {
+        owner,
+        name,
+        issues: [state.toUpperCase()],
+        pulls: state === "open" ? ["OPEN"] : ["CLOSED", "MERGED"],
+      },
+    });
+    const repo = result.data?.repository;
+    return {
+      issue: repo?.issues?.totalCount ?? null,
+      pull: repo?.pullRequests?.totalCount ?? null,
+    };
+  }
+  async count(
+    kind: Kind,
+    state: State,
+    q: string,
+    milestone: number,
+  ): Promise<number | null> {
+    if (/^#?\d+$/.test(q.trim()))
+      return (await this.list(kind, state, 1, q, milestone)).length;
+    const result = await this.searchItems(kind, state, 1, q, milestone, 1);
+    return !result.incomplete_results &&
+      Number.isSafeInteger(result.total_count)
+      ? result.total_count
+      : null;
+  }
   async list(
     kind: Kind,
     state: State,
@@ -260,24 +332,7 @@ export class GitHub implements Repository {
       return (await this.req("/pulls?state=" + state + "&" + paging(page))).map(
         item,
       ) as Item[];
-    let search =
-      "repo:" +
-      this.repo +
-      " is:" +
-      (kind === "pull" ? "pr" : "issue") +
-      " is:" +
-      state;
-    if (milestone) {
-      const ms = await this.req("/milestones/" + milestone);
-      search += " milestone:" + JSON.stringify(ms.title);
-    }
-    if (q.trim()) search += " in:title " + JSON.stringify(q.trim());
-    const result = await this.api(
-      "/search/issues?q=" +
-        enc(search) +
-        "&sort=created&order=desc&" +
-        paging(page),
-    );
+    const result = await this.searchItems(kind, state, page, q, milestone, 30);
     return result.items.map(item) as Item[];
   }
   async item(n: number, kind: Kind): Promise<Item> {

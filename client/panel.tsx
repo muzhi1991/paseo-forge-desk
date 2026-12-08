@@ -387,6 +387,7 @@ function Desk({
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
+    countItems = useRpc(api.listCounts),
     get = useRpc(api.detail),
     milestones = useRpc(api.milestones),
     write = useRpc(api.mutate),
@@ -397,6 +398,12 @@ function Desk({
       queryFn: () => ident(target),
     }),
     openLink = useLink(who.data?.url || "");
+  const counts = useQuery({
+    ...readCache,
+    queryKey: [...key, "list-counts", state, q, filter],
+    enabled: listVisible,
+    queryFn: () => countItems({ ...target, state, q, milestone: filter }),
+  });
   const rows = useQuery({
     ...readCache,
     queryKey: listVisible
@@ -847,7 +854,7 @@ function Desk({
               setHistory([]);
               setMode(m);
               setPage(1);
-              setFilter(0);
+              if (m === "milestone") setFilter(0);
               select(null);
             }}
             style={{
@@ -867,6 +874,12 @@ function Desk({
               }}
             >
               {["议题", "PR", "里程碑"][i]}
+              {m !== "milestone" && counts.data?.[m] != null && (
+                <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
+                  {" "}
+                  {counts.data[m]}
+                </Text>
+              )}
             </Text>
           </Pressable>
         ))}

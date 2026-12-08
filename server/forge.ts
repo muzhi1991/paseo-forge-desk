@@ -206,7 +206,7 @@ export class Forge {
     path: string,
     method = "GET",
     data?: unknown,
-    raw = false,
+    raw: boolean | "count" = false,
   ): Promise<any> {
     const token = this.c.tokenEnv ? process.env[this.c.tokenEnv] : this.c.token;
     if (!token) throw Error("连接缺少凭据。");
@@ -250,6 +250,15 @@ export class Forge {
           "）。" +
           (reason[res.status] || ""),
       );
+    }
+    if (raw === "count") {
+      const total = res.headers.get("x-total-count");
+      if (total !== null && /^\d+$/.test(total)) {
+        await res.body?.cancel();
+        return Number(total);
+      }
+      const rows = await res.json();
+      return Array.isArray(rows) && rows.length === 0 ? 0 : null;
     }
     if (raw) {
       if (num(res.headers.get("content-length")) > 12_000_000) {
@@ -326,6 +335,46 @@ export class Forge {
       url: repo.html_url,
     };
   }
+  private listPath(
+    kind: Item["kind"],
+    state: string,
+    page: number,
+    q: string,
+    milestone: number,
+    limit = 30,
+  ) {
+    const params = new URLSearchParams({
+      type: kind === "pull" ? "pulls" : "issues",
+      state,
+      page: String(page),
+      limit: String(limit),
+      q,
+    });
+    if (milestone) params.set("milestones", String(milestone));
+    return "/issues?" + params;
+  }
+  async counts(state: string, q: string, milestone: number) {
+    const [issue, pull] = await Promise.all([
+      this.count("issue", state, q, milestone),
+      this.count("pull", state, q, milestone),
+    ]);
+    return { issue, pull };
+  }
+  async count(
+    kind: Item["kind"],
+    state: string,
+    q: string,
+    milestone: number,
+  ): Promise<number | null> {
+    if (/^#?\d+$/.test(q.trim()))
+      return (await this.list(kind, state, 1, q, milestone)).length;
+    return this.call(
+      this.root + this.listPath(kind, state, 1, q, milestone, 1),
+      "GET",
+      undefined,
+      "count",
+    );
+  }
   async list(
     kind: Item["kind"],
     state: string,
@@ -351,15 +400,7 @@ export class Forge {
         return [];
       return [mapItem(o, kind)];
     }
-    const params = new URLSearchParams({
-      type: kind === "pull" ? "pulls" : "issues",
-      state,
-      page: String(page),
-      limit: "30",
-      q,
-    });
-    if (milestone) params.set("milestones", String(milestone));
-    const rows = await this.req("/issues?" + params);
+    const rows = await this.req(this.listPath(kind, state, page, q, milestone));
     return rows.map((o: Obj) => mapItem(o, kind)) as Item[];
   }
   async item(n: number, kind: Item["kind"]): Promise<Item> {

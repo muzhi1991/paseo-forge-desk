@@ -371,3 +371,22 @@ test("commit references use the source repository, display a short SHA and retai
   assert.equal(plain.targetUrl, conn.url + "/team/project/commit/" + sha);
   assert.equal(foreign.targetUrl, plain.targetUrl);
 });
+
+test("Forge tab counts read filtered pagination totals rather than the page size", async (t) => {
+  const { Forge } = await import("../server/forge.ts");
+  const f = new Forge({ ...conn, token: "fixture" }, "o/r");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const p = new URL(url).searchParams;
+    assert.equal(p.get("limit"), "1");
+    assert.equal(p.get("q"), "retry");
+    assert.equal(p.get("milestones"), "7");
+    assert.equal(p.get("state"), "open");
+    return Response.json([{}], {
+      headers: { "x-total-count": p.get("type") === "pulls" ? "103" : "34" },
+    });
+  });
+  assert.deepEqual(await f.counts("open", "retry", 7), {
+    issue: 34,
+    pull: 103,
+  });
+});
