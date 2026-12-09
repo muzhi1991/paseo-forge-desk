@@ -103,6 +103,11 @@ export const identity = defineRpc({
   }),
 });
 const count = z.number().int().nonnegative().nullable();
+export const unreadItems = defineRpc({
+  name: "desk.unread-items",
+  input: base,
+  output: id.array(),
+});
 export const listCounts = defineRpc({
   name: "desk.list-counts",
   input: base.extend({ state, q: text, milestone: z.number() }),

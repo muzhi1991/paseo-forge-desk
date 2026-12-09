@@ -151,10 +151,13 @@ export function Panel(props: PluginWorkspacePanelProps) {
     [prefs, saveTabState] = useTabState<Prefs>(props.tab, persisted, empty);
   // Older hosts expose tab state but do not supply a stable tab ID.
   const [fallbackScope] = useState(
-    () => `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+    () =>
+      `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
   );
   const hostTabId =
-    "id" in props.tab && typeof props.tab.id === "string" ? props.tab.id : undefined;
+    "id" in props.tab && typeof props.tab.id === "string"
+      ? props.tab.id
+      : undefined;
   const editScope = hostTabId ?? prefs.editScope ?? fallbackScope;
   const save = useCallback(
     (next: Prefs) => {
@@ -390,6 +393,7 @@ function Desk({
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
+    getUnread = useRpc(api.unreadItems),
     countItems = useRpc(api.listCounts),
     get = useRpc(api.detail),
     milestones = useRpc(api.milestones),
@@ -401,6 +405,20 @@ function Desk({
       queryFn: () => ident(target),
     }),
     openLink = useLink(who.data?.url || "");
+  const notifications = useQuery({
+    ...readCache,
+    queryKey: [...key, "unread-items"],
+    enabled: listVisible && mode !== "milestone",
+    queryFn: () => getUnread(target),
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.status === "error" ? false : 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const unread = useMemo(
+    () => new Set(notifications.data),
+    [notifications.data],
+  );
   const counts = useQuery({
     ...readCache,
     queryKey: [...key, "list-counts", state, q, filter],
@@ -753,6 +771,7 @@ function Desk({
     >
       {wide && selected && (
         <Action
+          iconOnly
           label={hideList ? "展开列表" : "收起列表"}
           icon={hideList ? "PanelLeftOpen" : "PanelLeftClose"}
           onPress={() => {
@@ -1019,6 +1038,11 @@ function Desk({
               />
             )}
           </Row>
+          {notifications.isError && (
+            <Txt muted size={12}>
+              未能读取通知，刷新可重试
+            </Txt>
+          )}
           {rows.isLoading && <Txt muted>加载中…</Txt>}
           {rows.error && <Txt>{String(rows.error)}</Txt>}
           {rows.data?.length === 0 && <Txt muted>没有符合条件的条目</Txt>}
@@ -1027,7 +1051,13 @@ function Desk({
               <Pressable
                 key={row.n}
                 accessibilityRole="button"
-                accessibilityLabel={"#" + row.n + " " + row.title}
+                accessibilityLabel={
+                  "#" +
+                  row.n +
+                  " " +
+                  row.title +
+                  (unread.has(row.n) ? "，有未读更新" : "")
+                }
                 onPress={() => {
                   setHistory([]);
                   choose(row.n, row.kind);
@@ -1065,6 +1095,18 @@ function Desk({
                 >
                   {row.title}
                 </Text>
+                {unread.has(row.n) && (
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      backgroundColor: c.accent,
+                      alignSelf: "center",
+                      marginRight: 4,
+                    }}
+                  />
+                )}
               </Pressable>
             ))}
           </View>

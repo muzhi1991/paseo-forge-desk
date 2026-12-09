@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 
+import { unreadNumbers } from "./notifications.ts";
 import { readAttachment } from "./attachment.ts";
 import { mapCommit, mapItem } from "./forge.ts";
 import type { Connection } from "./config.ts";
@@ -260,6 +261,9 @@ export class GitHub implements Repository {
         "&sort=created&order=desc&" +
         paging(page, limit),
     );
+  }
+  async unreadItems() {
+    return unreadNumbers(await this.req("/notifications?all=false&per_page=50"));
   }
   async counts(state: State, q: string, milestone: number) {
     if (q.trim() || milestone) {

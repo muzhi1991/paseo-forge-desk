@@ -47,6 +47,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.identity, async (i, ctx) =>
     (await repository(i, ctx)).identity(),
   );
+  server.handle(api.unreadItems, async (i, ctx) =>
+    (await repository(i, ctx)).unreadItems(),
+  );
   server.handle(api.listCounts, async (i, ctx) =>
     (await repository(i, ctx)).counts(i.state, i.q, i.milestone),
   );

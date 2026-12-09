@@ -1,4 +1,5 @@
 import { timelinePageSize } from "../shared/timeline.ts";
+import { unreadNumbers } from "./notifications.ts";
 import { readAttachment } from "./attachment.ts";
 import type { Connection } from "./config.ts";
 import type {
@@ -352,6 +353,9 @@ export class Forge {
     });
     if (milestone) params.set("milestones", String(milestone));
     return "/issues?" + params;
+  }
+  async unreadItems() {
+    return unreadNumbers(await this.req("/notifications?status-types=unread&limit=50"));
   }
   async counts(state: string, q: string, milestone: number) {
     const [issue, pull] = await Promise.all([

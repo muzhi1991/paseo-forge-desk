@@ -9,6 +9,7 @@ export type Repository = Pick<
   | "identity"
   | "list"
   | "counts"
+  | "unreadItems"
   | "item"
   | "timeline"
   | "timelineAnchor"
