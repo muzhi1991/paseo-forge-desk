@@ -103,10 +103,21 @@ export const identity = defineRpc({
   }),
 });
 const count = z.number().int().nonnegative().nullable();
+const unreadThread = z.object({
+  n: id,
+  id: text.regex(/^[1-9]\d*$/),
+  updated: text,
+});
+export type UnreadThread = z.infer<typeof unreadThread>;
+export const markItemRead = defineRpc({
+  name: "desk.mark-item-read",
+  input: base.extend(unreadThread.shape),
+  output: z.boolean(),
+});
 export const unreadItems = defineRpc({
-  name: "desk.unread-items",
+  name: "desk.unread-threads",
   input: base,
-  output: id.array(),
+  output: unreadThread.array(),
 });
 export const listCounts = defineRpc({
   name: "desk.list-counts",

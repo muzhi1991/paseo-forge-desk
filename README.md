@@ -53,7 +53,7 @@ paseo plugin ls forge-desk
 ## 未读更新
 
 
-列表右侧的小圆点表示当前账号在该议题或 PR 上有未读通知。列表可见时约每分钟同步一次当前仓库最近的 50 条未读通知，也可以手动刷新。通知范围取决于账号在服务端的关注、参与和提及设置。插件仅查询通知，已读状态跟随服务端。Forgejo/Gitea 令牌需要读取通知权限。GitHub 的仓库通知接口需要支持通知的凭据，例如具有 `notifications` 权限且能访问目标仓库的 classic PAT。GitHub 的 fine-grained PAT 可以继续用于议题与 PR 操作，但无法读取这个接口。[GitHub 仓库通知接口](https://docs.github.com/en/rest/activity/notifications#list-repository-notifications-for-the-authenticated-user)
+列表右侧的小圆点表示当前账号在该议题或 PR 上有未读通知。列表可见时约每分钟同步一次当前仓库最近的 50 条未读通知，也可以手动刷新。通知范围取决于账号在服务端的关注、参与和提及设置。打开有未读标记的议题或 PR 后，插件会在详情显示时异步同步该条通知的已读状态。同步成功后圆点消失，失败时保留圆点，再次打开会重试。Forgejo/Gitea 令牌需要读取通知权限，同步已读还需要写入通知权限。GitHub 的仓库通知接口需要支持通知的凭据，例如具有 `notifications` 权限且能访问目标仓库的 classic PAT。GitHub 的 fine-grained PAT 可以继续用于议题与 PR 操作，但无法读取这个接口。[GitHub 仓库通知接口](https://docs.github.com/en/rest/activity/notifications#list-repository-notifications-for-the-authenticated-user)
 
 ## 在面板里可以做什么
 

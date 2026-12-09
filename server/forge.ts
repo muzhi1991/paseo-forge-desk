@@ -1,5 +1,5 @@
 import { timelinePageSize } from "../shared/timeline.ts";
-import { unreadNumbers } from "./notifications.ts";
+import { unreadThreads } from "./notifications.ts";
 import { readAttachment } from "./attachment.ts";
 import type { Connection } from "./config.ts";
 import type {
@@ -355,7 +355,21 @@ export class Forge {
     return "/issues?" + params;
   }
   async unreadItems() {
-    return unreadNumbers(await this.req("/notifications?status-types=unread&limit=50"));
+    return unreadThreads(
+      await this.req("/notifications?status-types=unread&limit=50"),
+    );
+  }
+  async markItemRead(n: number, id: string, updated: string) {
+    // Resolve from this repository so a stale or foreign thread cannot be marked.
+    const thread = (await this.unreadItems()).find(
+      (t) => t.n === n && t.id === id && t.updated === updated,
+    );
+    if (!thread) return false;
+    await this.call(
+      "/notifications/threads/" + thread.id + "?to-status=read",
+      "PATCH",
+    );
+    return true;
   }
   async counts(state: string, q: string, milestone: number) {
     const [issue, pull] = await Promise.all([

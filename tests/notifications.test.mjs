@@ -7,21 +7,59 @@ for (const [kind, Provider, url] of [
   ["github", GitHub, "https://github.com"],
   ["forgejo", Forge, "https://forge.example/git"],
 ]) {
-  test(kind + " maps repository unread notifications to issue and PR rows", async (t) => {
-    const provider = new Provider({ kind, url, token: "fixture" }, "org/demo");
-    t.mock.method(globalThis, "fetch", async (input, init) => {
-      const path = new URL(input);
-      assert.ok(path.pathname.endsWith("/repos/org/demo/notifications"));
-      assert.equal(init.method, "GET");
-      return Response.json([
-        { unread: true, subject: { url: url + "/org/demo/issues/8" } },
-        { unread: true, subject: { html_url: url + "/org/demo/pulls/17" } },
-        { unread: true, subject: { url: url + "/org/demo/pulls/17" } },
-        { unread: false, subject: { url: url + "/org/demo/issues/9" } },
-        { unread: true, subject: { url: url + "/org/demo/releases/3" } },
-        { unread: true, subject: null },
+  test(
+    kind + " maps repository unread notifications to issue and PR rows",
+    async (t) => {
+      const provider = new Provider(
+        { kind, url, token: "fixture" },
+        "org/demo",
+      );
+      const writes = [];
+      t.mock.method(globalThis, "fetch", async (input, init) => {
+        const path = new URL(input);
+        if (init.method === "PATCH") {
+          writes.push(path.pathname + path.search);
+          return new Response(null, { status: 204 });
+        }
+        assert.ok(path.pathname.endsWith("/repos/org/demo/notifications"));
+        assert.equal(init.method, "GET");
+        return Response.json([
+          {
+            id: "11",
+            unread: true,
+            subject: { url: url + "/org/demo/issues/8" },
+          },
+          {
+            id: 22,
+            updated_at: "v2",
+            unread: true,
+            subject: { html_url: url + "/org/demo/pulls/17" },
+          },
+          {
+            id: "11",
+            unread: false,
+            subject: { url: url + "/org/demo/issues/9" },
+          },
+          {
+            id: "11",
+            unread: true,
+            subject: { url: url + "/org/demo/releases/3" },
+          },
+          { id: "11", unread: true, subject: null },
+        ]);
+      });
+      assert.deepEqual(await provider.unreadItems(), [
+        { n: 8, id: "11", updated: "" },
+        { n: 17, id: "22", updated: "v2" },
       ]);
-    });
-    assert.deepEqual(await provider.unreadItems(), [8, 17]);
-  });
+      assert.equal(await provider.markItemRead(17, "11", ""), false);
+      assert.equal(await provider.markItemRead(17, "22", "old"), false);
+      assert.equal(await provider.markItemRead(17, "22", "v2"), true);
+      assert.deepEqual(writes, [
+        kind === "github"
+          ? "/notifications/threads/22"
+          : "/git/api/v1/notifications/threads/22?to-status=read",
+      ]);
+    },
+  );
 }

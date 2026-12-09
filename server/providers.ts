@@ -10,6 +10,7 @@ export type Repository = Pick<
   | "list"
   | "counts"
   | "unreadItems"
+  | "markItemRead"
   | "item"
   | "timeline"
   | "timelineAnchor"

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 
-import { unreadNumbers } from "./notifications.ts";
+import { unreadThreads } from "./notifications.ts";
 import { readAttachment } from "./attachment.ts";
 import { mapCommit, mapItem } from "./forge.ts";
 import type { Connection } from "./config.ts";
@@ -263,7 +263,18 @@ export class GitHub implements Repository {
     );
   }
   async unreadItems() {
-    return unreadNumbers(await this.req("/notifications?all=false&per_page=50"));
+    return unreadThreads(
+      await this.req("/notifications?all=false&per_page=50"),
+    );
+  }
+  async markItemRead(n: number, id: string, updated: string) {
+    // Resolve from this repository so a stale or foreign thread cannot be marked.
+    const thread = (await this.unreadItems()).find(
+      (t) => t.n === n && t.id === id && t.updated === updated,
+    );
+    if (!thread) return false;
+    await this.api("/notifications/threads/" + thread.id, "PATCH");
+    return true;
   }
   async counts(state: State, q: string, milestone: number) {
     if (q.trim() || milestone) {

@@ -393,6 +393,7 @@ function Desk({
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
+    markRead = useRpc(api.markItemRead),
     getUnread = useRpc(api.unreadItems),
     countItems = useRpc(api.listCounts),
     get = useRpc(api.detail),
@@ -407,16 +408,16 @@ function Desk({
     openLink = useLink(who.data?.url || "");
   const notifications = useQuery({
     ...readCache,
-    queryKey: [...key, "unread-items"],
-    enabled: listVisible && mode !== "milestone",
+    queryKey: [...key, "unread-threads"],
+    enabled: !!selected || mode !== "milestone",
     queryFn: () => getUnread(target),
     retry: false,
     refetchInterval: (query) =>
-      query.state.status === "error" ? false : 60_000,
+      !listVisible || query.state.status === "error" ? false : 60_000,
     refetchIntervalInBackground: false,
   });
   const unread = useMemo(
-    () => new Set(notifications.data),
+    () => new Set(notifications.data?.map((thread) => thread.n)),
     [notifications.data],
   );
   const counts = useQuery({
@@ -459,6 +460,51 @@ function Desk({
       queryFn: () => get({ ...target, ...selected! }),
     }),
     item = detail.data;
+  const readVisit = useRef<string | undefined>(undefined);
+  const visit = selected && JSON.stringify([navKey, selected.n]);
+  useEffect(() => {
+    if (!visit || readVisit.current !== visit) readVisit.current = undefined;
+    if (
+      !visit ||
+      readVisit.current ||
+      !who.data ||
+      !detail.isSuccess ||
+      item?.n !== selected?.n ||
+      !notifications.data
+    )
+      return;
+    readVisit.current = visit;
+    const thread = notifications.data.find((entry) => entry.n === selected?.n);
+    if (!thread) return;
+    const queryKey = [...key, "unread-threads"];
+    void markRead({ ...target, ...thread })
+      .then((marked) => {
+        if (marked) {
+          qc.setQueryData<api.UnreadThread[]>(queryKey, (old) =>
+            old?.filter(
+              (entry) =>
+                entry.id !== thread.id || entry.updated !== thread.updated,
+            ),
+          );
+        }
+        void qc.invalidateQueries({ queryKey });
+      })
+      .catch(() => {
+        toast.error("未能同步已读状态，再次打开该条目时会重试。");
+      });
+  }, [
+    visit,
+    who.data,
+    detail.isSuccess,
+    item?.n,
+    selected?.n,
+    notifications.data,
+    key,
+    markRead,
+    qc,
+    target,
+    toast,
+  ]);
   function draftKey(saved: Record<string, unknown>) {
     const keyFor = (kind: api.Item["kind"] | undefined) =>
       JSON.stringify([...key, who.data?.login, kind, selected?.n]);

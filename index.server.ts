@@ -50,6 +50,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.unreadItems, async (i, ctx) =>
     (await repository(i, ctx)).unreadItems(),
   );
+  server.handle(api.markItemRead, async (i, ctx) =>
+    (await repository(i, ctx)).markItemRead(i.n, i.id, i.updated),
+  );
   server.handle(api.listCounts, async (i, ctx) =>
     (await repository(i, ctx)).counts(i.state, i.q, i.milestone),
   );
