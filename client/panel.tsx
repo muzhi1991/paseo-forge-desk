@@ -119,6 +119,7 @@ const persisted = z.object({
         msPage: z.number(),
         history: historyEntry.array().optional(),
         listOffset: z.number().optional(),
+        hideList: z.boolean().optional(),
         focusedComment: z.number().optional(),
         commit: z
           .string()
@@ -334,7 +335,7 @@ function Desk({
     ),
     [commit, setCommit] = useState(nav?.commit),
     [file, setFile] = useState(nav?.file ?? initialFile),
-    [hideList, setHideList] = useState(false);
+    [hideList, setHideList] = useState(nav?.hideList ?? false);
   const [form, edit] = useState<api.Milestone | null>(null),
     [unknownReview, setUnknownReview] = useState(0),
     [busy, setBusy] = useState(false),
@@ -366,6 +367,7 @@ function Desk({
       history,
       file,
       listOffset: listOffset.current,
+      hideList,
       focusedComment,
       commit,
     };
@@ -384,6 +386,7 @@ function Desk({
     file,
     focusedComment,
     commit,
+    hideList,
   ]);
   const ident = useRpc(api.identity),
     list = useRpc(api.list),
@@ -708,7 +711,6 @@ function Desk({
     setHistory([]);
     if (!listVisible) listRestore.current = listOffset.current;
     select(null);
-    setHideList(false);
   }
   const writable = who.data?.write && !who.data.archived;
   const newMs: api.Milestone = {
@@ -749,6 +751,16 @@ function Desk({
         justifyContent: wide ? "flex-start" : "space-between",
       }}
     >
+      {wide && selected && (
+        <Action
+          label={hideList ? "展开列表" : "收起列表"}
+          icon={hideList ? "PanelLeftOpen" : "PanelLeftClose"}
+          onPress={() => {
+            if (!hideList) listRestore.current = listOffset.current;
+            setHideList(!hideList);
+          }}
+        />
+      )}
       {repoControl}
       {who.data && (
         <Text
@@ -780,12 +792,6 @@ function Desk({
         <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
           {repoControl}
         </View>
-      )}
-      {wide && (
-        <Action
-          label={hideList ? "显示列表" : "收起列表"}
-          onPress={() => setHideList(!hideList)}
-        />
       )}
       <Action
         label="刷新"
