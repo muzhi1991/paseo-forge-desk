@@ -167,7 +167,15 @@ test("a merge conflict is distinguished from a stale head", async (t) => {
 test("commit links retain repository boundaries, filters and anchored web links", async () => {
   const { commitLink } = await import("../shared/links.ts"),
     base = root + "/" + repo;
-  assert.equal(commitLink(base + "/commit/" + ids[0], base), ids[0]);
+  assert.deepEqual(commitLink(base + "/commit/" + ids[0], base), {
+    sha: ids[0],
+    pull: null,
+  });
+  for (const path of ["pull", "pulls"])
+    assert.deepEqual(
+      commitLink(base + "/" + path + "/37/commits/" + ids[0], base),
+      { sha: ids[0], pull: 37 },
+    );
   for (const url of [
     root + "/other/repo/commit/" + ids[0],
     base + "/commit/" + ids[0] + "#diff-1",
@@ -215,4 +223,15 @@ test("historical files, hunks and expanded context all use the chosen revision",
   assert.equal(urls.length, 2);
   assert.ok(urls[0].endsWith("/git/commits/" + ids[1] + ".diff"));
   assert.ok(urls[1].endsWith("/raw/new.ts?ref=" + ids[1]));
+});
+
+test("Forge resolves an ordinary issue commit by checking related PR membership", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.endsWith("/pull")) return new Response(null, { status: 404 });
+    if (url.includes("/pulls?")) return Response.json([]);
+    assert.match(url, /\/pulls\/17\/commits\?/);
+    return Response.json([{ sha: ids[0], commit: { message: "test" } }]);
+  });
+  assert.equal(await forge.commitPull(ids[0], [17]), 17);
+  assert.equal(await forge.commitPull(ids[1], [17]), null);
 });

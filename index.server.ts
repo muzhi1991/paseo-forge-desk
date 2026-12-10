@@ -88,6 +88,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.branchCleanup, async (i, ctx) =>
     (await repository(i, ctx)).branchCleanup(i.n, i.head),
   );
+  server.handle(api.commitPull, async (i, ctx) =>
+    (await repository(i, ctx)).commitPull(i.sha, i.related),
+  );
   server.handle(api.commits, async (i, ctx) =>
     (await repository(i, ctx)).commits(i.n, i.page),
   );

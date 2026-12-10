@@ -185,6 +185,11 @@ export const branchCleanup = defineRpc({
   input: base.extend({ n: id, head: sha }),
   output: z.object({ reason: text }),
 });
+export const commitPull = defineRpc({
+  name: "desk.commit-pull",
+  input: base.extend({ sha, related: id.array().max(6) }),
+  output: id.nullable(),
+});
 export const commits = defineRpc({
   name: "desk.pr-commits",
   input: base.extend({ n: id, page }),

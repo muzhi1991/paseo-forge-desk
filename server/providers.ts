@@ -16,6 +16,7 @@ export type Repository = Pick<
   | "timelineAnchor"
   | "comment"
   | "milestones"
+  | "commitPull"
   | "commits"
   | "pushed"
   | "checks"

@@ -445,6 +445,15 @@ export class GitHub implements Repository {
       }),
     );
   }
+  async commitPull(sha: string, related: number[]): Promise<number | null> {
+    const pulls: Row[] = await this.req("/commits/" + sha + "/pulls");
+    return (
+      related.find((n) => pulls.some((pr) => pr.number === n)) ??
+      pulls.find((pr) => pr.state === "open")?.number ??
+      pulls[0]?.number ??
+      null
+    );
+  }
   async commits(n: number, page: number) {
     return (await this.req("/pulls/" + n + "/commits?" + paging(page))).map(
       mapCommit,

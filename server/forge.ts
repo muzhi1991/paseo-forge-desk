@@ -623,6 +623,39 @@ export class Forge {
       reason: await this.cleanupReason(await this.req("/pulls/" + n), head),
     };
   }
+  async commitPull(sha: string, related: number[]): Promise<number | null> {
+    try {
+      const merged = await this.req("/commits/" + sha + "/pull");
+      if (merged?.number) return merged.number;
+    } catch (error) {
+      if (!String(error).includes("HTTP 404")) throw error;
+    }
+    // The reverse lookup only indexes merge SHAs. Check actual PR commits
+    // for related PRs and a bounded set of recently updated candidates.
+    const recent: Obj[] = await this.req(
+      "/pulls?state=all&sort=recentupdate&limit=6",
+    );
+    const head = recent.find((pr) => pr.head?.sha === sha);
+    if (head) return head.number;
+    const candidates = [
+      ...new Set([...related, ...recent.map((pr) => pr.number)]),
+    ];
+    for (let i = 0; i < candidates.length; i += 3) {
+      const matches = await Promise.all(
+        candidates.slice(i, i + 3).map(async (n) => {
+          for (let page = 1; page <= 3; page++) {
+            const rows = await this.commits(n, page);
+            if (rows.some((row) => row.sha === sha)) return n;
+            if (rows.length < 30) break;
+          }
+          return null;
+        }),
+      );
+      const match = matches.find((n) => n !== null);
+      if (match) return match;
+    }
+    return null;
+  }
   async commits(n: number, page: number): Promise<Commit[]> {
     return (
       await this.req("/pulls/" + n + "/commits?limit=30&page=" + page)

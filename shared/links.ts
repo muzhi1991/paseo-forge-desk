@@ -64,11 +64,14 @@ export function commitLink(
       return null;
     const prefix = repo.pathname.replace(/\/+$/, "") + "/";
     if (!url.pathname.startsWith(prefix)) return null;
-    return (
-      /^(?:commit|pull\/[1-9]\d*\/commits)\/([a-f0-9]{40}|[a-f0-9]{64})\/?$/i
-        .exec(url.pathname.slice(prefix.length))?.[1]
-        .toLowerCase() ?? null
-    );
+    const match =
+      /^(?:commit|pulls?\/([1-9]\d*)\/commits)\/([a-f0-9]{40}|[a-f0-9]{64})\/?$/i.exec(
+        url.pathname.slice(prefix.length),
+      );
+    if (!match) return null;
+    const pull = match[1] ? Number(match[1]) : null;
+    if (pull !== null && !Number.isSafeInteger(pull)) return null;
+    return { sha: match[2].toLowerCase(), pull };
   } catch {
     return null;
   }

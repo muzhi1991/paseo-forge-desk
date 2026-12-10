@@ -270,6 +270,7 @@ export function PickerPage<T>({
   entry,
   select,
   clear,
+  clearLabel = "移除里程碑",
   limit,
 }: {
   initialPage?: number;
@@ -278,6 +279,7 @@ export function PickerPage<T>({
   entry: (value: T) => { id?: number; label: string; selected: boolean };
   select: (value: T, page: number) => void;
   clear?: () => void;
+  clearLabel?: string;
   limit: number;
 }) {
   const [page, setPage] = useState(initialPage),
@@ -289,7 +291,7 @@ export function PickerPage<T>({
   });
   return (
     <View>
-      {clear && <Action label="移除里程碑" icon="X" onPress={clear} />}
+      {clear && <Action label={clearLabel} icon="X" onPress={clear} />}
       {q.isLoading && <Txt muted>加载中…</Txt>}
       {q.error && (
         <>

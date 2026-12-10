@@ -397,6 +397,8 @@ function Desk({
     getUnread = useRpc(api.unreadItems),
     countItems = useRpc(api.listCounts),
     get = useRpc(api.detail),
+    resolvePull = useRpc(api.commitPull),
+    readCommits = useRpc(api.commits),
     milestones = useRpc(api.milestones),
     write = useRpc(api.mutate),
     q = useDebounce(search);
@@ -570,15 +572,52 @@ function Desk({
       setCommentAnchor({ id: commentId, focused: !inTimeline });
     } else setCommentAnchor(null);
   }
-  function follow(raw: string) {
+  async function follow(raw: string) {
     const repo = who.data?.url;
     if (!repo) return;
     const page = item?.url || repo.replace(/\/+$/, "") + "/",
       to = itemLink(raw, repo, page);
     const revision = commitLink(raw, repo, page);
-    if (revision && selected)
-      openItem(selected.n, selected.kind, "files", undefined, revision);
-    else if (to) openItem(to.n, to.kind, to.view, to.commentId);
+    if (revision && selected) {
+      let pull = revision.pull ?? (item?.kind === "pull" ? item.n : null);
+      if (!pull) {
+        const token = ++jumpToken.current;
+        const timeline = qc.getQueryData<{ pages: api.Event[][] }>([
+          ...key,
+          "timeline",
+          selected.n,
+          timelinePageSize,
+        ]);
+        const related = [
+          ...new Set(
+            (timeline?.pages.flat() ?? []).flatMap((event) => {
+              const link = event.targetUrl && itemLink(event.targetUrl, repo);
+              return link && link.kind === "pull" ? [link.n] : [];
+            }),
+          ),
+        ].slice(-6);
+        try {
+          pull = await qc.fetchQuery({
+            queryKey: [...key, "commit-pull", revision.sha, related],
+            queryFn: () =>
+              resolvePull({ ...target, sha: revision.sha, related }),
+            staleTime: 60_000,
+            retry: false,
+          });
+        } catch {
+          if (token === jumpToken.current)
+            toast.error("未能查询关联 PR，已打开提交差异。");
+        }
+        if (token !== jumpToken.current) return;
+      }
+      openItem(
+        pull ?? selected.n,
+        pull ? "pull" : selected.kind,
+        "files",
+        undefined,
+        revision.sha,
+      );
+    } else if (to) openItem(to.n, to.kind, to.view, to.commentId);
     else void openLink(raw, page);
   }
   function choose(n: number, kind: api.Item["kind"]) {
@@ -872,7 +911,9 @@ function Desk({
           onPress={() =>
             void openLink(
               commit && who.data
-                ? who.data.url + "/commit/" + commit
+                ? item.kind === "pull"
+                  ? item.url + "/commits/" + commit
+                  : who.data.url + "/commit/" + commit
                 : item.url,
             )
           }
@@ -1305,7 +1346,7 @@ function Desk({
                       )}
                       {item.kind === "pull" && (
                         <Action
-                          active={view === "files" && !commit}
+                          active={view === "files"}
                           label="文件变更"
                           onPress={() => openItem(item.n, item.kind, "files")}
                         />
@@ -1362,6 +1403,56 @@ function Desk({
                         </Txt>
                       )}
                     </Row>
+                    {view === "files" && item.kind === "pull" && (
+                      <ActionMenu
+                        icon="GitCommit"
+                        label="选择对比的提交"
+                        caption={
+                          commit ? "提交 " + commit.slice(0, 10) : "全部提交"
+                        }
+                        options={() => ({
+                          entries: [],
+                          content: (close) => (
+                            <PickerPage
+                              queryKey={[
+                                ...key,
+                                "pr-commits",
+                                item.n,
+                                item.head,
+                              ]}
+                              load={(page) =>
+                                readCommits({ ...target, n: item.n, page })
+                              }
+                              limit={30}
+                              clearLabel="全部提交"
+                              clear={
+                                commit
+                                  ? () => {
+                                      close();
+                                      openItem(item.n, "pull", "files");
+                                    }
+                                  : undefined
+                              }
+                              entry={(row) => ({
+                                label:
+                                  row.sha.slice(0, 10) + " · " + row.subject,
+                                selected: commit === row.sha,
+                              })}
+                              select={(row) => {
+                                close();
+                                openItem(
+                                  item.n,
+                                  "pull",
+                                  "files",
+                                  undefined,
+                                  row.sha,
+                                );
+                              }}
+                            />
+                          ),
+                        })}
+                      />
+                    )}
                     {view === "commits" ? (
                       <CommitPage
                         key={item.n + item.head}
