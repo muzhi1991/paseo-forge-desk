@@ -1562,6 +1562,7 @@ function Desk({
                   back={goBack}
                   home={history.length ? goHome : undefined}
                   homeLabel={homeLabel}
+                  refresh={refresh}
                   top={() => {
                     if (!commentAnchor?.focused) setCommentAnchor(null);
                     jumpToken.current++;

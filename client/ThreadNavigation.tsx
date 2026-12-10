@@ -11,6 +11,7 @@ export function ThreadNavigation({
   back,
   home,
   homeLabel,
+  refresh,
   top,
   bottom,
   loading,
@@ -20,6 +21,7 @@ export function ThreadNavigation({
   back: () => void;
   home?: () => void;
   homeLabel: string;
+  refresh: () => void;
   top: () => void;
   bottom: () => void;
   loading: boolean;
@@ -50,6 +52,7 @@ export function ThreadNavigation({
   const controls = [
     { label: backLabel, icon: "ChevronLeft", run: back },
     ...(home ? [{ label: homeLabel, icon: "House", run: home }] : []),
+    { label: "刷新当前页面", icon: "RefreshCw", run: refresh },
     { label: "回到顶部", icon: "ArrowUpToLine", run: top },
     {
       label: loading ? "加载讨论中" : "跳到底部",
