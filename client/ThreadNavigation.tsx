@@ -48,7 +48,7 @@ export function ThreadNavigation({
     }),
     [],
   );
-  const expanded = pinned || reading || loading;
+  const expanded = pinned || reading;
   const controls = [
     { label: backLabel, icon: "ChevronLeft", run: back },
     ...(home ? [{ label: homeLabel, icon: "House", run: home }] : []),
@@ -82,12 +82,12 @@ export function ThreadNavigation({
         {expanded &&
           controls.map((item) => (
             <Pressable
-              key={item.icon}
+              key={item.run === bottom ? "bottom" : item.icon}
               accessibilityRole="button"
               accessibilityLabel={item.label}
               disabled={item.run === bottom && loading}
               onPress={() => {
-                setPinned(false);
+                setPinned(true);
                 item.run();
               }}
               style={({ pressed }) => ({
@@ -102,31 +102,29 @@ export function ThreadNavigation({
               <Icon name={item.icon} size={16} color={c.foreground} />
             </Pressable>
           ))}
-        {(!expanded || pinned) && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={expanded ? "收起阅读导航" : "展开阅读导航"}
-            accessibilityState={{ expanded }}
-            hitSlop={3}
-            onPress={() => {
-              clearTimer();
-              setReading(false);
-              setPinned(!expanded);
-            }}
-            style={{
-              width: 34,
-              height: 34,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon
-              name={expanded ? "ChevronRight" : "ChevronsUpDown"}
-              size={15}
-              color={c.foregroundMuted}
-            />
-          </Pressable>
-        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? "收起阅读导航" : "展开阅读导航"}
+          accessibilityState={{ expanded }}
+          hitSlop={3}
+          onPress={() => {
+            clearTimer();
+            setReading(false);
+            setPinned(!expanded);
+          }}
+          style={{
+            width: 34,
+            height: 34,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon
+            name={expanded ? "ChevronRight" : "ChevronsUpDown"}
+            size={15}
+            color={c.foregroundMuted}
+          />
+        </Pressable>
       </View>
     </View>
   );
