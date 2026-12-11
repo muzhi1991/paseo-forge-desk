@@ -91,6 +91,27 @@ export default function contribute(server: PluginServerContext) {
   server.handle(api.commitPull, async (i, ctx) =>
     (await repository(i, ctx)).commitPull(i.sha, i.related),
   );
+  server.handle(api.dispatchAction, async (i, ctx) =>
+    (await repository(i, ctx)).dispatchAction(i.workflow, i.ref, i.inputs),
+  );
+  server.handle(api.actionRuns, async (i, ctx) =>
+    (await repository(i, ctx)).actionRuns(i.page),
+  );
+  server.handle(api.actionRunDetail, async (i, ctx) =>
+    (await repository(i, ctx)).actionRunDetail(i.id),
+  );
+  server.handle(api.actionJobs, async (i, ctx) =>
+    (await repository(i, ctx)).actionJobs(i.id, i.page),
+  );
+  server.handle(api.actionJobDetail, async (i, ctx) =>
+    (await repository(i, ctx)).actionJobDetail(i.id),
+  );
+  server.handle(api.actionLog, async (i, ctx) =>
+    (await repository(i, ctx)).actionLog(i.id),
+  );
+  server.handle(api.controlRun, async (i, ctx) =>
+    (await repository(i, ctx)).controlRun(i.id, i.operation),
+  );
   server.handle(api.commits, async (i, ctx) =>
     (await repository(i, ctx)).commits(i.n, i.page),
   );

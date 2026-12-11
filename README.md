@@ -32,6 +32,8 @@ paseo plugin ls forge-desk
 | 创建或关闭 Issue、管理评论和里程碑 | Issues 设为 Read and write |
 | 提交 PR 审查、修改 PR 状态 | Pull requests 设为 Read and write |
 | 合并 PR、合并后清理同仓库源分支 | Contents 设为 Read and write；daemon 需要 Git 才能执行源分支清理 |
+| 查看 Actions 运行、步骤和日志 | Actions 设为 Read |
+| 触发、取消或重新运行工作流 | Actions 设为 Read and write |
 | 查看 CI 检查 | Checks 和 Commit statuses 设为 Read |
 
 [GitHub 令牌设置](https://github.com/settings/personal-access-tokens) · [GitHub REST 权限对照](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
@@ -49,6 +51,12 @@ paseo plugin ls forge-desk
   ]
 }
 ```
+
+## Actions
+
+仓库页的 **Actions** 标签按页列出工作流运行。打开一条运行可查看任务和步骤状态，展开任务可查看最新日志。运行中的详情每 5 秒更新，展开的日志每 10 秒更新；GitHub 有时仅在任务结束后提供日志。面板最多显示最后 300 行、32,000 个字符，完整记录可从运行详情打开原网页。
+
+有写权限时可取消运行或重新运行，也可输入工作流文件名、分支或标签和可选参数，手动触发支持 `workflow_dispatch` 的工作流。Forgejo 需要实例提供 Actions runs/jobs API、仓库开启 Actions，并为令牌授予对应权限。运行、日志和控制接口已对照 Forgejo 17。较旧的 Forgejo 和不同版本的 Gitea 可能只提供部分接口。
 
 ## 未读更新
 

@@ -1,3 +1,4 @@
+import { ActionsPage } from "./actions";
 import { RepoPicker } from "./repoPicker";
 import { CommitPage, MergeBox } from "./pull";
 import type { ReadingMark, ReadingNavigation } from "./useReadingWindow";
@@ -112,11 +113,12 @@ const persisted = z.object({
     .record(
       z.string(),
       z.object({
-        mode: z.enum(["issue", "pull", "milestone"]),
+        mode: z.enum(["issue", "pull", "milestone", "actions"]),
         state: z.enum(["open", "closed"]),
         search: z.string(),
         page: z.number(),
         msPage: z.number(),
+        runId: z.number().optional(),
         history: historyEntry.array().optional(),
         listOffset: z.number().optional(),
         hideList: z.boolean().optional(),
@@ -322,12 +324,13 @@ function Desk({
     key = cacheKey(target);
   const navKey = JSON.stringify(key),
     nav = prefs.nav?.[navKey];
-  const [mode, setMode] = useState<"issue" | "pull" | "milestone">(
+  const [mode, setMode] = useState<"issue" | "pull" | "milestone" | "actions">(
       nav?.mode || "issue",
     ),
     [state, setState] = useState<"open" | "closed">(nav?.state || "open"),
     [search, setSearch] = useState(nav?.search || ""),
     [page, setPage] = useState(nav?.page || 1),
+    [runId, setRunId] = useState(nav?.runId),
     [msPage, setMsPage] = useState(nav?.msPage || 1),
     [filter, setFilter] = useState(nav?.filter || 0),
     [selected, select] = useState<{ n: number; kind: api.Item["kind"] } | null>(
@@ -364,6 +367,7 @@ function Desk({
       search,
       page,
       msPage,
+      runId,
       filter,
       selected,
       view,
@@ -382,6 +386,7 @@ function Desk({
     search,
     page,
     msPage,
+    runId,
     filter,
     selected,
     view,
@@ -411,7 +416,7 @@ function Desk({
   const notifications = useQuery({
     ...readCache,
     queryKey: [...key, "unread-threads"],
-    enabled: !!selected || mode !== "milestone",
+    enabled: !!selected || mode === "issue" || mode === "pull",
     queryFn: () => getUnread(target),
     retry: false,
     refetchInterval: (query) =>
@@ -433,7 +438,7 @@ function Desk({
     queryKey: listVisible
       ? [...key, "list", mode, state, q, page, filter]
       : [...key, "list-hidden"],
-    enabled: listVisible && mode !== "milestone",
+    enabled: listVisible && (mode === "issue" || mode === "pull"),
     queryFn: () =>
       list({
         ...target,
@@ -826,7 +831,11 @@ function Desk({
     closed: 0,
   };
   const homeLabel =
-    "返回" + { issue: "议题", pull: "PR", milestone: "里程碑" }[mode] + "首页";
+    "返回" +
+    { issue: "议题", pull: "PR", milestone: "里程碑", actions: "Actions" }[
+      mode
+    ] +
+    "首页";
   const repoControl = (
     <View
       style={{
@@ -956,7 +965,7 @@ function Desk({
           borderColor: c.border,
         }}
       >
-        {(["issue", "pull", "milestone"] as const).map((m, i) => (
+        {(["issue", "pull", "milestone", "actions"] as const).map((m, i) => (
           <Pressable
             key={m}
             accessibilityRole="tab"
@@ -972,7 +981,7 @@ function Desk({
             style={{
               alignItems: "center",
               justifyContent: "center",
-              paddingHorizontal: 10,
+              paddingHorizontal: width < 360 ? 4 : 8,
               minHeight: 40,
               borderBottomWidth: 2,
               borderColor: mode === m ? c.accent : "transparent",
@@ -985,8 +994,8 @@ function Desk({
                 color: mode === m ? c.foreground : c.foregroundMuted,
               }}
             >
-              {["议题", "PR", "里程碑"][i]}
-              {m !== "milestone" && counts.data?.[m] != null && (
+              {["议题", "PR", "里程碑", "Actions"][i]}
+              {(m === "issue" || m === "pull") && counts.data?.[m] != null && (
                 <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
                   {" "}
                   {counts.data[m]}
@@ -1003,7 +1012,16 @@ function Desk({
           onPress={() => void refresh()}
         />
       </View>
-      {mode === "milestone" ? (
+      {mode === "actions" ? (
+        <ActionsPage
+          target={target}
+          writable={!!writable}
+          selected={runId}
+          select={setRunId}
+          page={page}
+          setPage={setPage}
+        />
+      ) : mode === "milestone" ? (
         <>
           {writable && (
             <Button label="新建里程碑" onPress={() => edit(newMs)} />

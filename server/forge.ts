@@ -1,3 +1,4 @@
+import { runInfo, jobInfo, logTail } from "./actions.ts";
 import { timelinePageSize } from "../shared/timeline.ts";
 import { unreadThreads } from "./notifications.ts";
 import { readAttachment } from "./attachment.ts";
@@ -218,6 +219,9 @@ export class Forge {
       signal: AbortSignal.timeout(25000),
       headers: {
         Authorization: "token " + token,
+        ...(raw === true && path.endsWith("/logs")
+          ? { Range: "bytes=-65536" }
+          : {}),
         ...(data !== undefined && !form
           ? { "Content-Type": "application/json" }
           : {}),
@@ -655,6 +659,47 @@ export class Forge {
       if (match) return match;
     }
     return null;
+  }
+
+  async actionRuns(page: number) {
+    const result = await this.req("/actions/runs?limit=20&page=" + page);
+    return result.workflow_runs.map(runInfo);
+  }
+  async actionRunDetail(id: number) {
+    return runInfo(await this.req("/actions/runs/" + id));
+  }
+  async actionJobs(id: number, page: number) {
+    const rows = await this.req("/actions/runs/" + id + "/jobs");
+    return rows.slice((page - 1) * 30, page * 30).map(jobInfo);
+  }
+  async actionJobDetail(id: number) {
+    return jobInfo(await this.req("/actions/jobs/" + id));
+  }
+  async actionLog(id: number) {
+    return logTail(
+      await this.call(
+        this.root + "/actions/jobs/" + id + "/logs",
+        "GET",
+        undefined,
+        true,
+      ),
+    );
+  }
+  async dispatchAction(
+    workflow: string,
+    ref: string,
+    inputs: Record<string, string>,
+  ) {
+    await this.req(
+      "/actions/workflows/" + encodeURIComponent(workflow) + "/dispatches",
+      "POST",
+      { ref, inputs },
+    );
+    return true;
+  }
+  async controlRun(id: number, operation: "cancel" | "rerun") {
+    await this.req("/actions/runs/" + id + "/" + operation, "POST");
+    return true;
   }
   async commits(n: number, page: number): Promise<Commit[]> {
     return (

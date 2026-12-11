@@ -1,3 +1,4 @@
+import { runInfo, jobInfo, logTail } from "./actions.ts";
 import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -105,6 +106,8 @@ export class GitHub implements Repository {
     data?: unknown,
     media = "application/vnd.github+json",
   ): Promise<any> {
+    const accept =
+      media === "text/plain" ? "application/vnd.github+json" : media;
     const token = this.connection.tokenEnv
       ? process.env[this.connection.tokenEnv]
       : this.connection.token;
@@ -117,7 +120,7 @@ export class GitHub implements Repository {
         "--method",
         method,
         "-H",
-        "Accept: " + media,
+        "Accept: " + accept,
         "-H",
         "X-GitHub-Api-Version: 2022-11-28",
         path,
@@ -151,26 +154,36 @@ export class GitHub implements Repository {
         child.stdin?.on("error", () => {});
         child.stdin?.end(data === undefined ? undefined : JSON.stringify(data));
       });
-      return media.includes("raw")
+      return media.includes("raw") || media === "text/plain"
         ? output
         : output
           ? JSON.parse(output)
           : null;
     }
     if (!token) throw Error("GitHub token 环境变量未设置。");
-    const res = await fetch("https://api.github.com" + path, {
+    let res = await fetch("https://api.github.com" + path, {
       method,
-      redirect: "error",
+      redirect: media === "text/plain" ? "manual" : "error",
       signal: AbortSignal.timeout(25000),
       headers: {
         Authorization: "Bearer " + token,
-        Accept: media,
+        Accept: accept,
         "User-Agent": "paseo-forge-desk",
         "X-GitHub-Api-Version": "2022-11-28",
         ...(data ? { "Content-Type": "application/json" } : {}),
       },
       body: data ? JSON.stringify(data) : undefined,
     });
+    if (media === "text/plain" && res.status === 302) {
+      const link = new URL(res.headers.get("location") || "");
+      if (link.protocol !== "https:" || link.username || link.password)
+        throw Error("无效的 GitHub 日志下载链接");
+      res = await fetch(link, {
+        redirect: "error",
+        headers: { Range: "bytes=-65536" },
+        signal: AbortSignal.timeout(25000),
+      });
+    }
     if (!res.ok) {
       const e = await res.json().catch(() => ({}));
       throw Error(
@@ -181,7 +194,7 @@ export class GitHub implements Repository {
       );
     }
     if (res.status === 204) return null;
-    if (media.includes("raw")) {
+    if (media.includes("raw") || media === "text/plain") {
       const reader = res.body!.getReader();
       const parts: Uint8Array[] = [];
       let size = 0;
@@ -453,6 +466,49 @@ export class GitHub implements Repository {
       pulls[0]?.number ??
       null
     );
+  }
+
+  async actionRuns(page: number) {
+    const result = await this.req("/actions/runs?per_page=20&page=" + page);
+    return result.workflow_runs.map(runInfo);
+  }
+  async actionRunDetail(id: number) {
+    return runInfo(await this.req("/actions/runs/" + id));
+  }
+  async actionJobs(id: number, page: number) {
+    const result = await this.req(
+      "/actions/runs/" + id + "/jobs?per_page=30&page=" + page,
+    );
+    return result.jobs.map(jobInfo);
+  }
+  async actionJobDetail(id: number) {
+    return jobInfo(await this.req("/actions/jobs/" + id));
+  }
+  async actionLog(id: number) {
+    return logTail(
+      await this.api(
+        this.root + "/actions/jobs/" + id + "/logs",
+        "GET",
+        undefined,
+        "text/plain",
+      ),
+    );
+  }
+  async dispatchAction(
+    workflow: string,
+    ref: string,
+    inputs: Record<string, string>,
+  ) {
+    await this.req(
+      "/actions/workflows/" + encodeURIComponent(workflow) + "/dispatches",
+      "POST",
+      { ref, inputs },
+    );
+    return true;
+  }
+  async controlRun(id: number, operation: "cancel" | "rerun") {
+    await this.req("/actions/runs/" + id + "/" + operation, "POST");
+    return true;
   }
   async commits(n: number, page: number) {
     return (await this.req("/pulls/" + n + "/commits?" + paging(page))).map(

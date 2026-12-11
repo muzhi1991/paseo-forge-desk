@@ -331,3 +331,67 @@ export const mutate = defineRpc({
   output: z.object({ id: z.number().optional(), url: text.optional() }),
 });
 export type Target = z.infer<typeof base>;
+
+const actionRun = z.object({
+  id,
+  number: id,
+  title: text,
+  workflow: text,
+  state: text,
+  branch: text,
+  sha: text,
+  event: text,
+  actor: text,
+  at: text,
+  url: text,
+});
+const actionJob = z.object({
+  id,
+  name: text,
+  state: text,
+  steps: z.array(z.object({ name: text, state: text })),
+});
+export type ActionRun = z.infer<typeof actionRun>;
+export const actionRuns = defineRpc({
+  name: "desk.action-runs",
+  input: base.extend({ page }),
+  output: actionRun.array(),
+});
+export const actionRunDetail = defineRpc({
+  name: "desk.action-run",
+  input: base.extend({ id }),
+  output: actionRun,
+});
+export const actionJobs = defineRpc({
+  name: "desk.action-jobs",
+  input: base.extend({ id, page }),
+  output: actionJob.array(),
+});
+export const actionJobDetail = defineRpc({
+  name: "desk.action-job",
+  input: base.extend({ id }),
+  output: actionJob,
+});
+export const actionLog = defineRpc({
+  name: "desk.action-log",
+  input: base.extend({ id }),
+  output: text,
+});
+export const controlRun = defineRpc({
+  name: "desk.control-run",
+  input: base.extend({ id, operation: z.enum(["cancel", "rerun"]) }),
+  output: z.boolean(),
+});
+
+export const dispatchAction = defineRpc({
+  name: "desk.dispatch-action",
+  input: base.extend({
+    workflow: text
+      .min(1)
+      .max(255)
+      .regex(/^[^/\\\x00-\x1f]+\.ya?ml$/i),
+    ref: text.trim().min(1).max(255),
+    inputs: z.record(text, text),
+  }),
+  output: z.boolean(),
+});
