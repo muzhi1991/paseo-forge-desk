@@ -9,6 +9,7 @@ import { Action, Palette, uncertainWrite } from "./ui";
 import React, {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -106,20 +107,26 @@ export function Discussion({
     body: string;
     files: Attachment[];
   };
-  const editKey = [
-    "forge-desk-inline-edit",
-    tabId,
-    ...cacheKey(target),
-    item.n,
-  ];
-  const { data: edit } = useQuery<InlineEdit | null>({
-    queryKey: editKey,
-    enabled: false,
-    initialData: null,
-    gcTime: 300000,
-  });
-  const setEdit = (next: InlineEdit | null) =>
-    query.setQueryData(editKey, next);
+  const editKey = useMemo(
+    () => ["forge-desk-inline-edit", tabId, ...cacheKey(target), item.n],
+    [tabId, target.workspaceId, target.connection, target.repo, item.n],
+  );
+  // A controlled input must receive each composing value in the same update.
+  // Query observer notifications are batched and can feed the IME stale text.
+  const [edit, setEdit] = useState<InlineEdit | null>(
+    () => query.getQueryData<InlineEdit>(editKey) ?? null,
+  );
+  const latestEdit = useRef(edit);
+  useLayoutEffect(() => {
+    latestEdit.current = edit;
+  }, [edit]);
+  useLayoutEffect(
+    () => () => {
+      if (latestEdit.current) query.setQueryData(editKey, latestEdit.current);
+      else query.removeQueries({ queryKey: editKey, exact: true });
+    },
+    [query, editKey],
+  );
   const [menu, setMenu] = useState<api.Event | null>(null),
     [files, setFiles] = useState<Attachment[]>([]),
     [focusRequest, setFocusRequest] = useState<{ value: string }>();
@@ -716,13 +723,13 @@ export function Discussion({
               target={target}
               value={edit.body}
               set={(body) =>
-                query.setQueryData<InlineEdit | null>(editKey, (prev) =>
+                setEdit((prev) =>
                   prev?.id === e.id ? { ...prev, body } : prev,
                 )
               }
               files={edit.files}
               setFiles={(next) =>
-                query.setQueryData<InlineEdit | null>(editKey, (prev) =>
+                setEdit((prev) =>
                   prev?.id === e.id
                     ? {
                         ...prev,

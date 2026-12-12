@@ -1519,6 +1519,7 @@ function Desk({
                     ) : (
                       <>
                         <Discussion
+                          key={tabId}
                           mergeBox={
                             item.kind === "pull" && !commentAnchor?.focused ? (
                               <MergeBox
