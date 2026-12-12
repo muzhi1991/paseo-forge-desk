@@ -3,7 +3,7 @@ import React, { useContext, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
 import { ForgeLinks } from "./markdown";
 import {
@@ -251,6 +251,8 @@ export function MergeBox({
   item,
   target,
   methods,
+  autoMerge,
+  scheduled,
   canEditTitle,
   refresh,
   write,
@@ -260,6 +262,8 @@ export function MergeBox({
   item: api.Item;
   target: api.Target;
   methods: api.MergeStyle[];
+  autoMerge: boolean;
+  scheduled: boolean;
   canEditTitle: boolean;
   refresh: () => void;
   write: boolean;
@@ -268,7 +272,7 @@ export function MergeBox({
 }) {
   const c = useColors(),
     [choice, choose] = useState<api.MergeStyle>(),
-    [confirm, setConfirm] = useState(false),
+    [confirm, setConfirm] = useState<"now" | "afterChecks" | null>(null),
     [sent, setSent] = useState(false);
   const [mergeConflict, setMergeConflict] = useState(false);
   const [deleteSource, setDeleteSource] = useState(false),
@@ -278,14 +282,63 @@ export function MergeBox({
   const cleanup = useQuery({
     ...readCache,
     queryKey: [...cacheKey(target), "branch-cleanup", item.n, item.head],
-    enabled: confirm && !!item.sourceBranch,
+    enabled: !!confirm && !!item.sourceBranch,
     queryFn: () => readCleanup({ ...target, n: item.n, head: item.head }),
     retry: false,
   });
+  const query = useQueryClient();
+  const readChecks = useRpc(api.checks);
+  const monitor = autoMerge && item.state === "open" && !!item.head && !sent;
+  const checks = useQuery({
+    ...readCache,
+    queryKey: [...cacheKey(target), "pr-checks", item.head, 1],
+    queryFn: () => readChecks({ ...target, head: item.head, page: 1 }),
+    enabled: monitor,
+    retry: false,
+    refetchInterval: monitor ? 10000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const [localSchedule, setLocalSchedule] = useState<boolean>();
+  const waiting = monitor && (localSchedule ?? scheduled);
+  const pending =
+    monitor &&
+    !!checks.data?.rows.length &&
+    (checks.data.state !== "success" ||
+      checks.data.rows.some((row) => row.state === "pending"));
+  const unknownChecks = monitor && (checks.isPending || !!checks.error);
+  React.useEffect(() => {
+    if (
+      confirm &&
+      ((confirm === "afterChecks") !== pending || waiting || unknownChecks)
+    ) {
+      setConfirm(null);
+      setDeleteSource(false);
+    }
+  }, [pending, waiting, unknownChecks, confirm]);
+  React.useEffect(() => {
+    if (localSchedule === scheduled) setLocalSchedule(undefined);
+  }, [scheduled, localSchedule]);
+  React.useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      void query.invalidateQueries({
+        queryKey: [...cacheKey(target), "detail", item.n],
+      });
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [
+    waiting,
+    query,
+    item.n,
+    target.connection,
+    target.repo,
+    target.workspaceId,
+  ]);
   const cleanTitle = withoutWipPrefix(item.title);
   const canDelete = !!cleanup.data && !cleanup.data.reason && !cleanup.error;
   const blocked =
     item.state === "open" &&
+    !waiting &&
     !item.draft &&
     (item.mergeable !== true || mergeConflict) &&
     !sent;
@@ -295,17 +348,19 @@ export function MergeBox({
       ? "此 PR 已合并"
       : item.state === "closed"
         ? "此 PR 已关闭"
-        : item.draft
-          ? "草稿 PR，等待标记为就绪"
-          : item.mergeable !== true
-            ? item.mergeable === false
-              ? "分支暂时无法自动合并"
-              : "合并状态尚未确定"
-            : !write
-              ? "当前账号没有合并权限"
-              : !method
-                ? "仓库未提供可用的合并方式"
-                : "";
+        : waiting
+          ? "已预约，所有检测成功后自动合并"
+          : item.draft
+            ? "草稿 PR，等待标记为就绪"
+            : item.mergeable !== true
+              ? item.mergeable === false
+                ? "分支暂时无法自动合并"
+                : "合并状态尚未确定"
+              : !write
+                ? "当前账号没有合并权限"
+                : !method
+                  ? "仓库未提供可用的合并方式"
+                  : "";
   return (
     <View
       style={{
@@ -321,7 +376,11 @@ export function MergeBox({
       )}
       <Txt bold>
         {reason ||
-          (mergeConflict ? "上次尝试的合并方式存在冲突" : "此 PR 可以自动合并")}
+          (mergeConflict
+            ? "上次尝试的合并方式存在冲突"
+            : pending
+              ? "检测尚未全部通过，可预约自动合并"
+              : "此 PR 可以自动合并")}
       </Txt>
       {item.state === "open" && canEditTitle && cleanTitle !== null && (
         <Row>
@@ -334,6 +393,19 @@ export function MergeBox({
             }
           />
           {!cleanTitle.trim() && <Txt muted>请先为 PR 填写标题</Txt>}
+        </Row>
+      )}
+      {waiting && write && (
+        <Row>
+          <Action
+            label="取消自动合并"
+            disabled={busy}
+            onPress={() =>
+              void submit({ op: "cancel-auto-merge", head: item.head }, () =>
+                setLocalSchedule(false),
+              )
+            }
+          />
         </Row>
       )}
       {blocked && (
@@ -371,11 +443,16 @@ export function MergeBox({
       )}
       {!reason &&
         method &&
-        (confirm ? (
+        (confirm && (confirm === "afterChecks") === pending ? (
           <>
             <Txt>
               {styles[method]} · {item.branch} · {item.head.slice(0, 10)}
             </Txt>
+            {pending && (
+              <Txt muted>
+                由 Forgejo 在检测成功后自动合并，关闭 Paseo 后仍会执行。
+              </Txt>
+            )}
             {item.sourceBranch && (
               <View style={{ gap: 2 }}>
                 <Pressable
@@ -432,24 +509,25 @@ export function MergeBox({
               <Action
                 label="取消"
                 disabled={busy}
-                onPress={() => setConfirm(false)}
+                onPress={() => setConfirm(null)}
               />
               <Action
                 primary
-                label="确认合并"
-                disabled={busy}
+                label={pending ? "确认预约自动合并" : "确认合并"}
+                disabled={busy || unknownChecks}
                 onPress={() => {
-                  setConfirm(false);
+                  setConfirm(null);
                   void submit(
                     {
                       op: "merge",
+                      ...(pending ? { whenChecksSucceed: true } : {}),
                       method,
                       head: item.head,
                       ...(canDelete && deleteSource
                         ? { deleteSource: true }
                         : {}),
                     },
-                    () => setSent(true),
+                    () => (pending ? setLocalSchedule(true) : setSent(true)),
                   ).then((error) =>
                     setMergeConflict(!!error?.includes("存在内容冲突")),
                   );
@@ -461,12 +539,12 @@ export function MergeBox({
           <Row>
             <Action
               primary
-              label={styles[method]}
+              label={styles[method] + (pending ? "（当检测成功时）" : "")}
               icon="GitMerge"
-              disabled={busy}
+              disabled={busy || unknownChecks}
               onPress={() => {
                 setDeleteSource(false);
-                setConfirm(true);
+                setConfirm(pending ? "afterChecks" : "now");
               }}
             />
             {methods.length > 1 && (

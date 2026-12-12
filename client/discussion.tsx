@@ -49,6 +49,8 @@ const labels: Record<string, [string, string]> = {
   change_title: ["Pencil", "修改了标题"],
   review_request: ["User", "请求审查"],
   merge_pull: ["GitMerge", "合并了 PR"],
+  pull_scheduled_merge: ["Clock", "安排了检测成功后自动合并"],
+  pull_cancel_scheduled_merge: ["X", "取消了自动合并"],
 };
 export function Discussion({
   mergeBox,
@@ -70,7 +72,7 @@ export function Discussion({
   save,
   onOpen,
 }: {
-  mergeBox: React.ReactNode;
+  mergeBox: (scheduled: boolean) => React.ReactNode;
   tabId: string;
   target: api.Target;
   item: api.Item;
@@ -210,6 +212,13 @@ export function Discussion({
     [q.data],
   );
 
+  const scheduled = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].type === "pull_scheduled_merge") return true;
+      if (entries[i].type === "pull_cancel_scheduled_merge") return false;
+    }
+    return false;
+  }, [entries]);
   const single = useQuery({
     ...readCache,
     queryKey: [...cacheKey(target), "comment", item.n, focusedId],
@@ -963,7 +972,7 @@ export function Discussion({
           />
         </>
       )}
-      {mergeBox}
+      {mergeBox(scheduled)}
       {canWrite && !receipt && (
         <Editor
           allowAttachments={who.attachments !== false}

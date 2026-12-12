@@ -261,3 +261,38 @@ test("remove WIP from an open PR edits only its title and checks the current tit
   await forge.change(3, "pull", cmd);
   assert.deepEqual(writes, [{ title: "Fix WIP: text" }]);
 });
+
+test("Forgejo schedules and cancels server-side auto-merge on the reviewed head", async (t) => {
+  const f = new Forge({ kind: "forgejo", url: root, token: "fixture" }, repo);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (init.method === "GET")
+      return Response.json({
+        number: 3,
+        state: "open",
+        head: { sha: ids[0] },
+        mergeable: true,
+      });
+    assert.ok(url.endsWith("/pulls/3/merge"));
+    calls.push([init.method, init.body && JSON.parse(init.body)]);
+    return new Response(null, { status: init.method === "POST" ? 201 : 204 });
+  });
+  const cmd = {
+    op: "merge",
+    head: ids[0],
+    method: "squash",
+    whenChecksSucceed: true,
+  };
+  await f.change(3, "pull", cmd);
+  await assert.rejects(
+    f.change(3, "pull", { op: "cancel-auto-merge", head: ids[1] }),
+  );
+  await f.change(3, "pull", { op: "cancel-auto-merge", head: ids[0] });
+  assert.deepEqual(calls, [
+    [
+      "POST",
+      { Do: "squash", head_commit_id: ids[0], merge_when_checks_succeed: true },
+    ],
+    ["DELETE", undefined],
+  ]);
+});

@@ -1520,13 +1520,15 @@ function Desk({
                       <>
                         <Discussion
                           key={tabId}
-                          mergeBox={
+                          mergeBox={(scheduled) =>
                             item.kind === "pull" && !commentAnchor?.focused ? (
                               <MergeBox
                                 key={item.head}
                                 item={item}
                                 target={target}
                                 methods={who.data.methods ?? []}
+                                autoMerge={!!who.data.autoMerge}
+                                scheduled={scheduled}
                                 canEditTitle={
                                   !who.data.archived &&
                                   (!!writable || who.data.login === item.author)

@@ -245,6 +245,7 @@ export class GitHub implements Repository {
       archived: !!r.archived,
       url: String(r.html_url),
       methods,
+      autoMerge: false,
       attachments: !!r.permissions?.push,
       imagesOnly: true,
     };
@@ -856,6 +857,11 @@ export class GitHub implements Repository {
     cmd: Command,
     cwd?: string,
   ): Promise<{ id?: number; url?: string }> {
+    if (
+      cmd.op === "cancel-auto-merge" ||
+      (cmd.op === "merge" && cmd.whenChecksSucceed)
+    )
+      throw Error("此预约操作仅支持 Forgejo。");
     if (cmd.op === "link-assets") throw Error("GitHub 附件使用官方链接。");
     const issue = "/issues/" + n,
       pr = "/pulls/" + n;

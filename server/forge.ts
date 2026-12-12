@@ -335,6 +335,7 @@ export class Forge {
     );
     return {
       methods,
+      autoMerge: this.c.kind === "forgejo",
       login: login(user),
       write: !!(repo.permissions?.push || repo.permissions?.admin),
       archived: !!repo.archived,
@@ -899,7 +900,22 @@ export class Forge {
         await this.req(pr, "PATCH", { title });
         return {};
       }
+      case "cancel-auto-merge": {
+        if (kind !== "pull" || this.c.kind !== "forgejo")
+          throw Error("该平台不支持取消此预约。");
+        const current = await this.req(pr);
+        if (
+          current.state !== "open" ||
+          current.merged ||
+          current.head?.sha !== cmd.head
+        )
+          throw Error("PR 状态已变化，请刷新。");
+        await this.req(pr + "/merge", "DELETE");
+        break;
+      }
       case "merge": {
+        if (cmd.whenChecksSucceed && this.c.kind !== "forgejo")
+          throw Error("该平台不支持此预约方式。");
         if (kind !== "pull") throw Error("仅支持合并 PR。");
         const raw = await this.req(pr);
         const pull = mapItem(raw, "pull");
@@ -918,6 +934,9 @@ export class Forge {
           await this.req(pr + "/merge", "POST", {
             Do: cmd.method,
             head_commit_id: cmd.head,
+            ...(cmd.whenChecksSucceed
+              ? { merge_when_checks_succeed: true }
+              : {}),
             ...(cmd.deleteSource ? { delete_branch_after_merge: true } : {}),
           });
         } catch (error) {

@@ -99,6 +99,7 @@ export const identity = defineRpc({
     attachments: z.boolean().optional(),
     imagesOnly: z.boolean().optional(),
     methods: mergeStyle.array().optional(),
+    autoMerge: z.boolean().optional(),
     url: text,
   }),
 });
@@ -262,9 +263,11 @@ export const note = z.object({
 export type Note = z.infer<typeof note>;
 export const command = z.discriminatedUnion("op", [
   z.object({ op: z.literal("remove-wip"), title: text.min(1) }),
+  z.object({ op: z.literal("cancel-auto-merge"), head: sha }),
   z.object({ op: z.literal("comment"), body }),
   z.object({
     op: z.literal("merge"),
+    whenChecksSucceed: z.boolean().optional(),
     head: sha,
     method: mergeStyle,
     deleteSource: z.boolean().optional(),
