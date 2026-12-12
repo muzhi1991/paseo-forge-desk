@@ -1,3 +1,4 @@
+import { withoutWipPrefix } from "../shared/wip.ts";
 import { runInfo, jobInfo, logTail } from "./actions.ts";
 import { timelinePageSize } from "../shared/timeline.ts";
 import { unreadThreads } from "./notifications.ts";
@@ -885,6 +886,19 @@ export class Forge {
         throw Error("评论已变更，请刷新后重新编辑。");
     }
     switch (cmd.op) {
+      case "remove-wip": {
+        if (kind !== "pull") throw Error("仅支持修改 PR 标题。");
+        const current = await this.req(pr);
+        if (current.state !== "open" || current.merged || current.merged_at)
+          throw Error("PR 已关闭或合并，请刷新。");
+        const title = withoutWipPrefix(cmd.title);
+        if (!title?.trim()) throw Error("移除 WIP 后需要保留标题。");
+        if (current.title === title) return {};
+        if (current.title !== cmd.title)
+          throw Error("PR 标题已变更，请刷新后重试。");
+        await this.req(pr, "PATCH", { title });
+        return {};
+      }
       case "merge": {
         if (kind !== "pull") throw Error("仅支持合并 PR。");
         const raw = await this.req(pr);

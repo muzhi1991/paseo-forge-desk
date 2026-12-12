@@ -235,3 +235,29 @@ test("Forge resolves an ordinary issue commit by checking related PR membership"
   assert.equal(await forge.commitPull(ids[0], [17]), 17);
   assert.equal(await forge.commitPull(ids[1], [17]), null);
 });
+
+test("remove WIP from an open PR edits only its title and checks the current title", async (t) => {
+  const { withoutWipPrefix } = await import("../shared/wip.ts");
+  assert.equal(withoutWipPrefix("WIP：修复 WIP: 测试"), "修复 WIP: 测试");
+  assert.equal(withoutWipPrefix("[wip] Fix"), "Fix");
+  assert.equal(withoutWipPrefix("Keep WIP: example"), null);
+  const writes = [];
+  let title = "WIP: Fix WIP: text";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.match(url, /\/pulls\/3$/);
+    if (init.method === "PATCH") {
+      const body = JSON.parse(init.body);
+      writes.push(body);
+      title = body.title;
+    } else assert.equal(init.method, "GET");
+    return Response.json({ title, state: "open" });
+  });
+  const cmd = { op: "remove-wip", title };
+  await assert.rejects(
+    forge.change(3, "pull", { ...cmd, title: "WIP: stale" }),
+    /已变更/,
+  );
+  await forge.change(3, "pull", cmd);
+  await forge.change(3, "pull", cmd);
+  assert.deepEqual(writes, [{ title: "Fix WIP: text" }]);
+});

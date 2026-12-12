@@ -261,6 +261,7 @@ export const note = z.object({
 });
 export type Note = z.infer<typeof note>;
 export const command = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("remove-wip"), title: text.min(1) }),
   z.object({ op: z.literal("comment"), body }),
   z.object({
     op: z.literal("merge"),

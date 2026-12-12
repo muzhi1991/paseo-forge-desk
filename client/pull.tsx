@@ -1,3 +1,4 @@
+import { withoutWipPrefix } from "../shared/wip";
 import React, { useContext, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -250,6 +251,7 @@ export function MergeBox({
   item,
   target,
   methods,
+  canEditTitle,
   refresh,
   write,
   busy,
@@ -258,6 +260,7 @@ export function MergeBox({
   item: api.Item;
   target: api.Target;
   methods: api.MergeStyle[];
+  canEditTitle: boolean;
   refresh: () => void;
   write: boolean;
   busy: boolean;
@@ -279,6 +282,7 @@ export function MergeBox({
     queryFn: () => readCleanup({ ...target, n: item.n, head: item.head }),
     retry: false,
   });
+  const cleanTitle = withoutWipPrefix(item.title);
   const canDelete = !!cleanup.data && !cleanup.data.reason && !cleanup.error;
   const blocked =
     item.state === "open" &&
@@ -319,6 +323,19 @@ export function MergeBox({
         {reason ||
           (mergeConflict ? "上次尝试的合并方式存在冲突" : "此 PR 可以自动合并")}
       </Txt>
+      {item.state === "open" && canEditTitle && cleanTitle !== null && (
+        <Row>
+          <Action
+            label="删除 WIP 前缀"
+            icon="Pencil"
+            disabled={busy || !cleanTitle.trim()}
+            onPress={() =>
+              void submit({ op: "remove-wip", title: item.title }, () => {})
+            }
+          />
+          {!cleanTitle.trim() && <Txt muted>请先为 PR 填写标题</Txt>}
+        </Row>
+      )}
       {blocked && (
         <View style={{ gap: 4 }}>
           <Row>

@@ -1,3 +1,4 @@
+import { withoutWipPrefix } from "../shared/wip.ts";
 import { runInfo, jobInfo, logTail } from "./actions.ts";
 import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -940,6 +941,19 @@ export class GitHub implements Repository {
           })),
         });
         break;
+      case "remove-wip": {
+        if (kind !== "pull") throw Error("仅支持修改 PR 标题。");
+        const current = await this.req(pr);
+        if (current.state !== "open" || current.merged || current.merged_at)
+          throw Error("PR 已关闭或合并，请刷新。");
+        const title = withoutWipPrefix(cmd.title);
+        if (!title?.trim()) throw Error("移除 WIP 后需要保留标题。");
+        if (current.title === title) return {};
+        if (current.title !== cmd.title)
+          throw Error("PR 标题已变更，请刷新后重试。");
+        await this.req(pr, "PATCH", { title });
+        return {};
+      }
       case "merge": {
         const cleanup = cmd.deleteSource
           ? await this.cleanupTarget(n, cmd.head)

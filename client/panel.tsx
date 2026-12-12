@@ -1526,6 +1526,10 @@ function Desk({
                                 item={item}
                                 target={target}
                                 methods={who.data.methods ?? []}
+                                canEditTitle={
+                                  !who.data.archived &&
+                                  (!!writable || who.data.login === item.author)
+                                }
                                 refresh={() =>
                                   void qc.invalidateQueries({ queryKey: key })
                                 }
